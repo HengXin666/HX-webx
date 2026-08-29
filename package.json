@@ -1,0 +1,26 @@
+{
+  "name": "hx-webx",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HX-Webx —— 本地服务发现与注册中心：AI / 服务端可自助注册端口，浏览器端一键浏览、代理访问、优雅终止或强制杀死",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "setup": "npm --prefix server install && npm --prefix web install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix server run build && npm --prefix web run build",
+    "start": "npm --prefix server run start",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix web run typecheck"
+  },
+  "keywords": [
+    "service-discovery",
+    "registry",
+    "proxy",
+    "dev-tools",
+    "react"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,40 @@
+# ============================================================
+# HX-Webx Docker Compose 部署
+#
+# 关键点：HX-Webx 的价值在于管理【宿主】上的本地服务——
+# 发现端口、前端代理、终止/杀死进程。因此容器必须以
+# network_mode: host 运行（共享宿主网络栈），否则：
+#   · 容器网络隔离，无法探测宿主端口的占用
+#   · lsof/fuser 反查到的进程、kill 信号都作用于容器内，而非宿主
+#
+# 用法：
+#   docker compose up -d --build
+#   然后浏览器访问 http://localhost:3000
+# ============================================================
+
+services:
+  hx-webx:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hx-webx:latest
+    container_name: hx-webx
+    restart: unless-stopped
+    network_mode: host          # 关键①：共享宿主网络（发现/代理/端口查询都要它）
+    pid: host                   # 关键②：共享宿主 PID 命名空间，容器内 kill/lsof 才能终止宿主进程
+    privileged: true            # 关键③：lsof/fuser 读 /proc、kill 宿主进程需要更高权限
+    environment:
+      PORT: "3000"
+      OPEN_BROWSER: "false"     # 容器内不弹浏览器
+      KILL_ENABLED: "true"
+      HX_WEBX_DATA_DIR: /data   # 数据落盘到卷
+    volumes:
+      - hx-webx-data:/data      # 持久化注册表 registry.json
+      # 可选：把宿主项目目录挂进来做数据目录备份场景
+      # - /home/hx/Loli/code/AI/HX-webx/data:/data
+    # 仅当你改为非 host 网络、需要暴露端口时启用：
+    # network_mode: ""
+    # ports: ["3000:3000"]
+
+volumes:
+  hx-webx-data:

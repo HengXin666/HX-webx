@@ -1,0 +1,159 @@
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { ProcessInfo } from './types.js';
+
+const execFileP = promisify(execFile);
+const IS_WIN = process.platform === 'win32';
+
+/**
+ * 通过系统命令查找占用某端口的进程。
+ * Linux/macOS 优先使用 lsof（比 fuser 可靠），失败时回退 fuser。
+ */
+export async function findProcessOnPort(port: number): Promise<ProcessInfo[]> {
+  try {
+    if (IS_WIN) {
+      const { stdout } = await execFileP('netstat', ['-ano', '-p', 'TCP'], {
+        timeout: 5000,
+      });
+      const pids = new Map<string, { pid: string; cmd: string }>();
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = line.match(/TCP\s+[\d.]+:(\d+)\s+[\d.]+:\d+\s+LISTENING\s+(\d+)/i);
+        if (m && Number(m[1]) === port) {
+          const pid = m[2]!;
+          pids.set(pid, { pid, cmd: '' });
+        }
+      }
+      // 尝试取进程命令行
+      for (const p of pids.values()) {
+        try {
+          const { stdout } = await execFileP('wmic', ['process', 'where', `ProcessId=${p.pid}`, 'get', 'CommandLine'], {
+            timeout: 5000,
+            windowsHide: true,
+          });
+          const line = stdout.split(/\r?\n/).find((l) => l.trim() && !/^CommandLine/i.test(l));
+          p.cmd = (line ?? '').trim();
+        } catch {
+          /* wmic 不可用时忽略 */
+        }
+      }
+      return [...pids.values()].map((p) => ({
+        pid: Number(p.pid),
+        command: p.cmd || `pid ${p.pid}`,
+        args: [],
+        startedAt: null,
+      }));
+    }
+
+    // Linux / macOS：先 lsof
+    try {
+      const { stdout } = await execFileP(
+        'lsof',
+        ['-nP', '-iTCP', `:${port}`, '-sTCP:LISTEN', '-F', 'pc'],
+        { timeout: 5000 },
+      );
+      return parseLsof(stdout);
+    } catch {
+      /* lsof 不存在或未匹配，尝试 fuser */
+    }
+    try {
+      const { stdout } = await execFileP('fuser', [`${port}/tcp`], { timeout: 5000 });
+      const pids = stdout
+        .split(/\s+/)
+        .map((s) => Number(s))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      return pids.map((pid) => ({
+        pid,
+        command: `pid ${pid}`,
+        args: [],
+        startedAt: null,
+      }));
+    } catch {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+}
+
+function parseLsof(stdout: string): ProcessInfo[] {
+  const out: ProcessInfo[] = [];
+  let cur: ProcessInfo | null = null;
+  for (const line of stdout.split('\n')) {
+    if (!line) continue;
+    const tag = line[0];
+    const value = line.slice(1);
+    if (tag === 'p') {
+      if (cur) out.push(cur);
+      const pid = Number(value);
+      cur = { pid, command: `pid ${pid}`, args: [], startedAt: null };
+    } else if (tag === 'c' && cur) {
+      cur.command = value;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** 发送信号终止进程 */
+export function killProcess(pid: number, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM'): void {
+  try {
+    process.kill(pid, signal);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') {
+      // 进程已不存在，视为成功
+      return;
+    }
+    throw err;
+  }
+}
+
+/**
+ * 对目标服务执行健康检查：GET {base}{healthPath}，期望 2xx/3xx。
+ * 超时视为失败。
+ */
+export async function checkHealth(
+  host: string,
+  port: number,
+  protocol: 'http' | 'https',
+  healthPath: string,
+  timeoutMs = 2000,
+): Promise<boolean> {
+  const url = `${protocol}://${host}:${port}${healthPath.startsWith('/') ? healthPath : `/${healthPath}`}`;
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { Accept: '*/*' },
+    });
+    return res.status >= 200 && res.status < 400;
+  } catch {
+    return false;
+  }
+}
+
+/** 在默认浏览器打开 URL（尽力而为） */
+export async function openBrowser(url: string): Promise<void> {
+  try {
+    if (IS_WIN) {
+      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      for (const bin of ['xdg-open', 'x-www-browser', 'wslview']) {
+        try {
+          const { stdout } = await execFileP('which', [bin], { timeout: 2000 });
+          if (stdout.trim()) {
+            spawn(bin, [url], { detached: true, stdio: 'ignore' }).unref();
+            return;
+          }
+        } catch {
+          /* 下一个 */
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[open] 自动打开浏览器失败（可手动访问）:', (err as Error).message);
+  }
+}
