@@ -80,7 +80,7 @@ docker compose down            # 保留数据卷
 docker compose down -v         # 连数据卷一起删（注册表将被清空）
 ```
 
-- 容器启动后访问 **http://localhost:3000**（host 网络直通）
+- 容器启动后访问 **http://localhost:36000**（host 网络直通，compose 注入 PORT=36000 避开宿主 3000）
 - 注册表持久化在 `hx-webx_hx-webx-data` 卷（`HX_WEBX_DATA_DIR=/data`）；容器重建不丢
 - 已实测：**容器内 API 可发现、代理并 SIGKILL 杀掉宿主上的服务进程**
 
