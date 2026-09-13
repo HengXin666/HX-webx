@@ -9,6 +9,10 @@ export interface RegisterFormValues {
   path: string;
   healthPath: string;
   description: string;
+  /** 项目根目录绝对路径 (可选, 用于 VSCode 打开) */
+  workdir: string;
+  /** 启动命令 (可选, 在 workdir 下执行) */
+  startCommand: string;
   ttlMs: string;
 }
 
@@ -20,6 +24,8 @@ export const EMPTY_FORM: RegisterFormValues = {
   path: '',
   healthPath: '',
   description: '',
+  workdir: '',
+  startCommand: '',
   ttlMs: '',
 };
 
@@ -32,6 +38,8 @@ export function toRegisterRequest(v: RegisterFormValues): RegisterRequest {
     path: v.path.trim() || undefined,
     healthPath: v.healthPath.trim() || undefined,
     description: v.description.trim() || undefined,
+    workdir: v.workdir.trim() || undefined,
+    startCommand: v.startCommand.trim() || undefined,
     source: 'manual',
     ttlMs: v.ttlMs.trim() ? Number(v.ttlMs) : 0,
   };
@@ -184,6 +192,29 @@ export function RegisterModal({
               onChange={(e) => set('description', e.target.value)}
               placeholder="这个服务是干什么的…"
             />
+          </label>
+
+          {/* ★ 项目路径 + 启动命令 (用户 2026-09-13):
+              填了之后卡片上会出现「VSCode 打开 / 复制路径 / 复制启动命令」。 */}
+          <label className="field">
+            <span className="field-label">项目路径（可选，绝对路径）</span>
+            <input
+              value={form.workdir}
+              onChange={(e) => set('workdir', e.target.value)}
+              placeholder="/home/hx/code/my-project"
+              spellCheck={false}
+            />
+            <span className="field-hint">填了就能在卡片上用 VSCode 一键打开，或复制路径</span>
+          </label>
+          <label className="field">
+            <span className="field-label">启动命令（可选）</span>
+            <input
+              value={form.startCommand}
+              onChange={(e) => set('startCommand', e.target.value)}
+              placeholder="./run.sh start"
+              spellCheck={false}
+            />
+            <span className="field-hint">在「项目路径」下执行的命令；卡片上可一键复制</span>
           </label>
           <label className="field">
             <span className="field-label">TTL 毫秒（可选，0 = 长期有效）</span>

@@ -47,10 +47,11 @@ export default function App() {
     );
   }, [services, filter]);
 
-  const copyText = async (text: string) => {
+  /** 复制文本到剪贴板; label 用于提示"复制了什么" */
+  const copyText = async (text: string, label?: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.push('success', '已复制', text);
+      toast.push('success', label ? `已复制${label}` : '已复制', text);
     } catch {
       toast.push('error', '复制失败', '浏览器未授权剪贴板，请手动复制');
     }
@@ -176,6 +177,7 @@ export default function App() {
                 proxyUrl={proxyUrl}
                 onOpen={() => window.open(proxyUrl, '_blank', 'noopener')}
                 onCopy={() => void copyText(proxyUrl)}
+                onCopyText={(text, label) => void copyText(text, label)}
                 onUnregister={() => void doUnregister(svc.name)}
                 onTerminate={() => void doTerminate(svc.name)}
                 onKill={() => void doKill(svc.name)}

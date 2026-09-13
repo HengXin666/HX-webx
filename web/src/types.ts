@@ -8,6 +8,10 @@ export interface RegisteredService {
   path?: string;
   healthPath?: string;
   description?: string;
+  /** 项目根目录绝对路径（用于 VSCode 一键打开） */
+  workdir?: string;
+  /** 启动命令（在 workdir 下执行） */
+  startCommand?: string;
   source: 'ai' | 'manual' | 'cli';
   createdAt: number;
   updatedAt: number;
@@ -60,6 +64,10 @@ export interface RegisterRequest {
   path?: string;
   healthPath?: string;
   description?: string;
+  /** 项目根目录绝对路径（可选） */
+  workdir?: string;
+  /** 启动命令（可选，在 workdir 下执行） */
+  startCommand?: string;
   source?: 'ai' | 'manual' | 'cli';
   ttlMs?: number;
 }

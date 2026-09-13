@@ -1,4 +1,7 @@
 import { Router, type Request, type Response } from 'express';
+import { homedir } from 'node:os';
+// 起别名: 本文件里 `path` 已被用作服务的"根路径前缀"变量, 不能占用该名字
+import { resolve as resolvePath } from 'node:path';
 import { Registry } from '../registry.js';
 import { HealthMonitor } from '../health.js';
 import { findProcessOnPort, killProcess } from '../processUtils.js';
@@ -84,6 +87,12 @@ export function createApiRouter(
       path,
       healthPath,
       description: body.description?.trim() || undefined,
+      // ★ 用户 2026-09-13: 注册时带上项目绝对路径与启动命令,
+      //   面板上就能「VSCode 打开 / 复制路径 / 复制启动命令」, 不用再记端口和目录。
+      workdir: body.workdir?.trim()
+        ? resolvePath(body.workdir.trim().replace(/^~(?=\/|$)/, homedir()))
+        : undefined,
+      startCommand: body.startCommand?.trim() || undefined,
       source,
       createdAt: Date.now(),
       updatedAt: Date.now(),

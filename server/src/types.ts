@@ -18,6 +18,10 @@ export interface RegisteredService {
   healthPath?: string;
   /** 可选：描述 */
   description?: string;
+  /** 可选：源码/项目根目录的**绝对路径**（用于 VSCode 一键打开 / 复制路径） */
+  workdir?: string;
+  /** 可选：启动该服务的命令（在 workdir 下执行，如 "./run.sh start"） */
+  startCommand?: string;
   /** 注册来源（ai / manual / cli） */
   source: 'ai' | 'manual' | 'cli';
   /** 创建时间（epoch ms） */
@@ -59,6 +63,10 @@ export interface RegisterRequest {
   healthPath?: string;
   /** 描述（可选） */
   description?: string;
+  /** 项目根目录绝对路径（可选，用于 VSCode 打开） */
+  workdir?: string;
+  /** 启动命令（可选，在 workdir 下执行） */
+  startCommand?: string;
   /** 注册来源 */
   source?: 'ai' | 'manual' | 'cli';
   /** 存活期限 ms，默认 0（长期） */

@@ -86,6 +86,7 @@ export function ServiceCard({
   onUnregister,
   onTerminate,
   onKill,
+  onCopyText,
 }: {
   svc: ServiceView;
   proxyUrl: string;
@@ -94,6 +95,8 @@ export function ServiceCard({
   onUnregister: () => void;
   onTerminate: () => void;
   onKill: () => void;
+  /** 复制任意文本 (路径 / 启动命令) */
+  onCopyText: (text: string, label: string) => void;
 }) {
   const [confirm, setConfirm] = useState<'none' | 'terminate' | 'kill' | 'unregister'>('none');
 
@@ -163,6 +166,38 @@ export function ServiceCard({
             <code className="endpoint-url" title={proxyUrl}>{proxyUrl}</code>
           </div>
         </div>
+        {/* ★ 项目路径 + 启动命令 (用户 2026-09-13): 一键 VSCode 打开 / 复制 */}
+        {(svc.workdir || svc.startCommand) && (
+          <div className="devinfo">
+            {svc.workdir && (
+              <div className="devinfo-row">
+                <span className="endpoint-label">路径</span>
+                <code className="devinfo-path" title={svc.workdir}>{svc.workdir}</code>
+                <button
+                  className="btn btn-xs btn-primary"
+                  title="用 VSCode 打开该目录"
+                  onClick={() => window.open(`vscode://file${svc.workdir}`, '_blank')}
+                >VSCode</button>
+                <button className="btn btn-xs btn-ghost" title="复制绝对路径"
+                  onClick={() => onCopyText(svc.workdir as string, '路径')}>复制</button>
+              </div>
+            )}
+            {svc.startCommand && (
+              <div className="devinfo-row">
+                <span className="endpoint-label">启动</span>
+                <code className="devinfo-path" title={svc.startCommand}>{svc.startCommand}</code>
+                <button className="btn btn-xs btn-ghost" title="复制启动命令"
+                  onClick={() => onCopyText(svc.startCommand as string, '启动命令')}>复制</button>
+                {(svc.workdir || svc.startCommand) && (
+                  <button className="btn btn-xs btn-ghost" title="复制「cd 到目录并启动」的完整命令"
+                    onClick={() => onCopyText(
+                      `cd ${svc.workdir ?? '.'} && ${svc.startCommand}`, '完整命令')}>复制完整</button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="meta-list">
           {meta.map((m, i) => (
             <span key={i} className="meta-item">{m}</span>
