@@ -115,6 +115,9 @@ export function createApiRouter(
         ? resolvePath(body.workdir.trim().replace(/^~(?=\/|$)/, homedir()))
         : undefined,
       startCommand: body.startCommand?.trim() || undefined,
+      // ★ 用户 2026-09-14: 卡片上要显示服务自己的图标。
+      //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
+      icon: body.icon?.trim() || undefined,
       source,
       createdAt: Date.now(),
       updatedAt: Date.now(),

@@ -13,6 +13,8 @@ export interface RegisterFormValues {
   workdir: string;
   /** 启动命令 (可选, 在 workdir 下执行) */
   startCommand: string;
+  /** 图标地址 (可选, 留空则自动发现) */
+  icon: string;
   ttlMs: string;
 }
 
@@ -26,6 +28,7 @@ export const EMPTY_FORM: RegisterFormValues = {
   description: '',
   workdir: '',
   startCommand: '',
+  icon: '',
   ttlMs: '',
 };
 
@@ -40,6 +43,7 @@ export function toRegisterRequest(v: RegisterFormValues): RegisterRequest {
     description: v.description.trim() || undefined,
     workdir: v.workdir.trim() || undefined,
     startCommand: v.startCommand.trim() || undefined,
+    icon: v.icon.trim() || undefined,
     source: 'manual',
     ttlMs: v.ttlMs.trim() ? Number(v.ttlMs) : 0,
   };
@@ -216,6 +220,18 @@ export function RegisterModal({
             />
             <span className="field-hint">
               在「项目路径」下用 bash -lc 执行；可复制，也可以直接在卡片上点「启动」
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">图标地址（可选，留空自动发现）</span>
+            <input
+              value={form.icon}
+              onChange={(e) => set('icon', e.target.value)}
+              placeholder="留空则自动读取该服务的 favicon"
+              spellCheck={false}
+            />
+            <span className="field-hint">
+              服务端先找 PWA manifest、再找 favicon.ico；只有想覆盖时才填（绝对 URL 或相对本服务的路径）
             </span>
           </label>
           <label className="field">

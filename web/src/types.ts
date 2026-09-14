@@ -12,6 +12,8 @@ export interface RegisteredService {
   workdir?: string;
   /** 启动命令（在项目路径下执行；面板「启动」按钮就跑它） */
   startCommand?: string;
+  /** 图标地址（可选覆盖；不填由服务端自动发现） */
+  icon?: string;
   source: 'ai' | 'manual' | 'cli';
   createdAt: number;
   updatedAt: number;
@@ -92,6 +94,8 @@ export interface RegisterRequest {
   description?: string;
   workdir?: string;
   startCommand?: string;
+  /** 图标地址（可选覆盖自动发现的结果） */
+  icon?: string;
   source?: 'ai' | 'manual' | 'cli';
   ttlMs?: number;
 }

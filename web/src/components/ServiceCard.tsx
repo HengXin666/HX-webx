@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ServiceView } from '../types';
+import { ServiceIconWithStatus } from './ServiceIcon';
 
 interface StatusDotProps {
   online: boolean;
@@ -181,7 +182,8 @@ export function ServiceCard({
     <article className={`card ${svc.online ? '' : 'card-offline'}`}>
       <div className="card-head">
         <div className="card-title-row">
-          <StatusDot online={svc.online} failCount={svc.failCount} />
+          {/* 图标 + 右下角状态点：一眼看清"这是谁、在不在"（用户 2026-09-14） */}
+          <ServiceIconWithStatus svc={svc} />
           <h3 className="card-title" title={svc.name}>{svc.name}</h3>
           <span className={`badge badge-${svc.source}`}>{SOURCE_LABEL[svc.source]}</span>
           {badge && <span className={`badge ${badge.cls}`} title={run.note ?? ''}>{badge.text}</span>}

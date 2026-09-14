@@ -33,6 +33,10 @@
   - **停止只作用于面板自己启动的进程组**。你在终端手工起的服务，面板不会去碰 ——
     要按端口清理请用「终止 / 杀死」。
   - 前端代理、健康检查、kill 全部照旧，注册项格式向后兼容（老条目只是没有托管运行态）。
+- **服务图标**（2026-09-14 新增）：卡片上显示每个服务自己的图标，**自动发现**
+  （PWA manifest → `<link rel="icon">` → `/favicon.ico` → `og:image`），
+  不需要注册方填任何东西；注册项带 `icon` 字段可覆盖。找不到就回退成「注册名首字母」的占位，
+  不会出现破图。接口：`GET /api/services/:name/icon`。
 - **服务发现**：`GET /api/services` 列出全部服务 + 实时在线状态（每 3 秒轮询健康检查）
 - **前端代理**：`/proxy/<name>/...` 直接反向代理到目标服务，无需记住端口
 - **端口查询**：`GET /api/ports/:port` 查询某端口被哪些注册服务/系统进程占用（AI 注册前避让）
@@ -138,6 +142,7 @@ HX-webx/
 │   └── src/
 │       ├── index.ts        # 入口：静态前端 + API + 代理
 │       ├── registry.ts     # 注册中心【声明】（data/registry.json）
+│       ├── favicon.ts      # 服务图标自动发现 + 缓存（派生数据）
 │       ├── runtime.ts      # 运行态【派生】（data/runtime.json，重启对账）
 │       ├── launcher.ts     # 宿主执行适配器（nsenter 降权 / 进程组终止 / 日志）
 │       ├── serviceControl.ts # 启动 / 停止 / 日志的业务逻辑
@@ -168,6 +173,7 @@ HX-webx/
 | POST | `/api/services/:name/start` | **启动**（在 workdir 下执行 startCommand） |
 | POST | `/api/services/:name/stop` | **停止**（只停面板启动的进程组，`signal` 可选 SIGKILL） |
 | GET | `/api/services/:name/logs` | **读日志尾部**（`?tail=200`） |
+| GET | `/api/services/:name/icon` | **服务图标**（自动发现；找不到 404 → 前端用占位） |
 | POST | `/api/services/:name/kill` | 终止 / 杀死进程（按端口反查，任何进程） |
 | GET | `/api/ports/:port` | 查询端口占用 |
 | GET | `/api/info` | 服务端信息 |

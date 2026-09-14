@@ -258,7 +258,20 @@ Content-Type: application/json
 - 未找到进程 → 404；服务端 `KILL_ENABLED=false` → 403
 - 杀死后如需重新使用该端口，先查 `2.3` 确认
 
-### 2.7 服务端信息
+### 2.7 服务图标（自动，不需要你做任何事）
+
+面板卡片会显示你注册的服务的图标。服务端按下面的顺序自动找：
+
+```
+注册项 icon 字段 → PWA manifest 里最接近 192px 的图标 → <link rel="icon"> → /favicon.ico → og:image
+```
+
+- 你的服务本来就有 favicon 的话，**什么都不用做**。
+- 想指定另一张图：注册时带 `"icon": "https://.../logo.png"`（或相对你服务的路径）。
+- 服务离线时没有图标，卡片会显示注册名首字母 —— 这是正常的，服务起来后自动补上。
+- 排障：`curl -sI <BASE>/api/services/<name>/icon`，`X-HX-Webx-Icon-Source` 会告诉你图标取自哪个地址。
+
+### 2.8 服务端信息
 
 ```
 GET /api/info

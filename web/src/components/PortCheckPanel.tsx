@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { PortQueryResult } from '../types';
+import { ServiceIcon } from './ServiceIcon';
 
 export function PortCheckPanel({
   onQuery,
@@ -61,6 +62,7 @@ export function PortCheckPanel({
             <ul className="port-occupants">
               {result.services.map((s) => (
                 <li key={s.name}>
+                  <ServiceIcon svc={s} size={20} />
                   <span className="occ-name">{s.name}</span>
                   <code>{s.protocol}://{s.host}:{s.port}{s.path ?? ''}</code>
                   <span className={`occ-state ${s.online ? 'occ-online' : 'occ-offline'}`}>

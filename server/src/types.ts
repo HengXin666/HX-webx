@@ -25,6 +25,12 @@ export interface RegisteredService {
   workdir?: string;
   /** 可选：启动该服务的命令（在 workdir 下执行；面板「启动」按钮就跑它） */
   startCommand?: string;
+  /**
+   * 可选：服务图标的地址（绝对 URL 或相对该服务的路径）。
+   * 不填时服务端自动发现（manifest → link rel=icon → /favicon.ico → og:image），
+   * 见 server/src/favicon.ts。
+   */
+  icon?: string;
   /** 注册来源（ai / manual / cli） */
   source: 'ai' | 'manual' | 'cli';
   /** 创建时间（epoch ms） */
@@ -129,6 +135,8 @@ export interface RegisterRequest {
   workdir?: string;
   /** 启动命令（可选，在 workdir 下执行；配了才能在面板一键启动） */
   startCommand?: string;
+  /** 图标地址（可选，覆盖自动发现的结果） */
+  icon?: string;
   /** 注册来源 */
   source?: 'ai' | 'manual' | 'cli';
   /** 存活期限 ms，默认 0（长期） */

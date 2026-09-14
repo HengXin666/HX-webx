@@ -7,8 +7,10 @@ import { Registry } from './registry.js';
 import { RuntimeStore } from './runtime.js';
 import { HealthMonitor } from './health.js';
 import { ServiceControl } from './serviceControl.js';
+import { IconCache } from './favicon.js';
 import { createApiRouter, markStartedAt } from './routes/api.js';
 import { createProxyRouter } from './routes/proxy.js';
+import { createIconRouter } from './routes/icons.js';
 import { openBrowser } from './processUtils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +21,10 @@ const OPEN_BROWSER = (process.env.OPEN_BROWSER ?? 'true') !== 'false';
 // 项目根：server/dist(或 src) 上溯两级即仓库根
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const DATA_DIR = path.resolve(process.env.HX_WEBX_DATA_DIR ?? path.join(PROJECT_ROOT, 'data'));
+// 静态前端产物目录 + 面板自己的图标（构建产物里的 favicon.svg；缺失就退回 204）
+const webDist = path.resolve(PROJECT_ROOT, 'web/dist');
+const PANEL_FAVICON =
+  [path.join(webDist, 'favicon.svg'), path.join(webDist, 'favicon.ico')].find((p) => existsSync(p)) ?? null;
 
 markStartedAt(Date.now());
 
@@ -26,6 +32,7 @@ const registry = new Registry(DATA_DIR);
 const runtime = new RuntimeStore(DATA_DIR);
 const health = new HealthMonitor();
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
+const icons = new IconCache();
 
 const app = express();
 app.disable('x-powered-by');
@@ -38,8 +45,10 @@ app.use('/api', createApiRouter(registry, health, control, { killEnabled: KILL_E
 // ---- 前端代理 ----
 app.use('/proxy', createProxyRouter(registry, health));
 
+// ---- 图标：面板自己的 favicon + 每个服务的图标（挂在静态资源之前）----
+app.use('/', createIconRouter(registry, icons, { panelFavicon: PANEL_FAVICON }));
+
 // ---- 静态前端（web/dist）----
-const webDist = path.resolve(PROJECT_ROOT, 'web/dist');
 if (existsSync(webDist)) {
   app.use(express.static(webDist));
   // SPA fallback：非 /api /proxy 路径回 index.html
@@ -74,6 +83,8 @@ setInterval(() => {
   health.prune(known);
   const dropped = control.pruneOrphans(known);
   if (dropped.length > 0) console.log(`[sweep] 清理无效托管记录: ${dropped.join(', ')}`);
+  // 已消失的服务，其图标缓存一起清掉，避免缓存无限增长
+  for (const name of [...dropped, ...expired]) icons.forget(name);
   if (registry.list().length > 0) {
     health.checkMany(registry.list()).catch(() => undefined);
   }
