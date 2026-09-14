@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RegisteredService, ServiceView } from './types.js';
+import type { RegisteredService } from './types.js';
 
 const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
@@ -135,18 +135,4 @@ export class Registry {
     if (expired.length > 0) this.persist();
     return expired;
   }
-
-  /** 合并出视图（runtime 状态由调用方注入） */
-  views(runtimeOf: (name: string) => ServiceRuntimeLike): ServiceView[] {
-    return this.list().map((s) => {
-      const rt = runtimeOf(s.name);
-      return { ...s, ...rt };
-    });
-  }
-}
-
-export interface ServiceRuntimeLike {
-  online: boolean;
-  lastCheckedAt: number | null;
-  failCount: number;
 }

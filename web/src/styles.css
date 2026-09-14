@@ -961,4 +961,144 @@ code {
   .card-grid {
     grid-template-columns: 1fr;
   }
+
+  .log-view {
+    height: 44vh;
+    margin: 0 14px 6px;
+  }
+
+  .log-meta {
+    padding: 0 14px 10px;
+  }
+}
+
+/* ============================================================
+   面板启动 / 停止 / 日志 (用户 2026-09-14)
+   ============================================================ */
+
+/* 托管运行态徽章：运行中 / 已退出 / 已停止 */
+.badge-running {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge-stopped {
+  background: rgba(107, 122, 150, 0.2);
+  color: var(--text-2);
+}
+
+.badge-failed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 卡片底部：启动/停止/日志 与 移除/终止/杀死 分两组，避免误点 */
+.card-foot {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-foot-run,
+.card-foot-manage {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-foot-run {
+  margin-right: auto;
+}
+
+.toolbar-hint {
+  font-size: 12px;
+  color: var(--text-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+}
+
+.toolbar-hint-warn {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+/* 卡片内联的退出日志 */
+.log-inline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.log-inline {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 日志弹窗 */
+.log-modal {
+  width: 900px;
+  max-width: 100%;
+}
+
+.log-svc {
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+
+.log-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 22px 10px;
+  color: var(--text-2);
+}
+
+.log-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-1);
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.log-truncated {
+  color: var(--warn);
+}
+
+.log-view {
+  margin: 0 22px 6px;
+  height: 52vh;
+  overflow: auto;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-0);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-hint {
+  font-size: 11.5px;
+  color: var(--text-2);
+  margin-right: auto;
 }

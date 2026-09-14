@@ -94,6 +94,40 @@ function parseLsof(stdout: string): ProcessInfo[] {
   return out;
 }
 
+/** 进程是否还活着（用于托管运行态对账：PID 可能已被系统回收） */
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // EPERM = 进程存在但无权限（仍算活着）；ESRCH = 确实没了
+    return code === 'EPERM';
+  }
+}
+
+/**
+ * 等端口上的服务就绪（HTTP 探活或 TCP 连通），返回耗时；超时返回 null。
+ * 启动后用它确认「真的起来了」，而不是 spawn 成功就报成功。
+ */
+export async function waitForPortReady(
+  host: string,
+  port: number,
+  protocol: 'http' | 'https',
+  healthPath: string,
+  timeoutMs = 8000,
+): Promise<number | null> {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await checkHealth(host, port, protocol, healthPath, 1500)) {
+      return Date.now() - startedAt;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return null;
+}
+
 /** 发送信号终止进程 */
 export function killProcess(pid: number, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM'): void {
   try {

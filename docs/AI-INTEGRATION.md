@@ -1,7 +1,8 @@
 # HX-Webx · AI 接入文档
 
 > 本文档是给 **AI / 自动化脚本** 看的对接手册。读这一份就够了。
-> 服务端默认地址：`http://localhost:3000`（若被占用请与用户确认实际端口）。
+> 服务端地址：源码直跑默认 `http://localhost:3000`；
+> 本机用 docker compose 部署时是 `http://localhost:36000`（先 `curl /api/info` 确认一下再动手）。
 
 ---
 
@@ -27,7 +28,9 @@
 1. 启动服务**前**，先查端口，端口冲突就不要硬上；
 2. 服务起来后**必须**注册，否则用户/AI 都找不到它；
 3. 临时服务的端口若不确定（如 `0.0.0.0:0` 随机端口），**先起服务再注册实际端口**；
-4. 服务结束时调用 `DELETE` 注销（优雅），或让用户/你 `kill`（彻底杀进程）。
+4. 服务结束时调用 `DELETE` 注销（优雅），或让用户/你 `kill`（彻底杀进程）；
+5. **需要反复启动的服务，注册时务必带上 `workdir` + `startCommand`** ——
+   这样用户可以在面板上直接「启动 / 停止 / 看日志」，你也不必每次重新起一遍（见 §2.6）。
 
 ---
 
@@ -109,12 +112,16 @@ POST /api/services
   "path": null,
   "healthPath": "/healthz",
   "description": "AI 起的博客服务",
+  "workdir": "/home/hx/code/my-blog",
+  "startCommand": "npm run dev -- --port 8080",
   "source": "ai",
   "ttlMs": 0
 }
 ```
 
-- 仅 `name`、`port` 必填；其余可选
+- 仅 `name`、`port` 必填；其余可选。
+- `workdir` 必须是**宿主绝对路径**（不是容器内路径）；填了 `workdir` + `startCommand`
+  之后，面板卡片上才会出现可用的「启动」按钮（见 §2.6）。
 - **同名重复注册 = 更新**（覆盖配置，`createdAt` 保留）
 - 注册后服务端会立即做一次健康检查
 - 成功返回完整服务视图（含 `online` 等运行态）
@@ -152,7 +159,72 @@ DELETE /api/services/:name
 > 适用于：服务自己正常退出、你要换端口重注册、只是不想再展示。
 > **不终止进程。**
 
-### 2.5 终止 / 杀死服务（最彻底）
+### 2.5 启动 / 停止 / 看日志（面板托管，★ 2026-09-14 新增）
+
+注册项带了 `workdir` + `startCommand` 的服务，可以交给面板托管起停。
+
+**启动**
+
+```
+POST /api/services/:name/start
+Content-Type: application/json
+
+{}          // 无需请求体
+```
+
+服务端会在 `workdir` 下执行 `startCommand`（`bash -lc`），随后在 8 秒内探测端口：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "name": "my-blog",
+    "pid": 20990,
+    "mode": "container-nsenter",
+    "logFile": "/data/logs/my-blog.log",
+    "startedAt": 1789393211499,
+    "online": true,
+    "readyMs": 406,
+    "logTail": "…启动瞬间的日志…"
+  }
+}
+```
+
+- `online: false` + `warning`：进程起来了但端口没在宽限期内就绪（慢启动 / 端口与注册不一致）
+- `ok:false`：失败原因直接写在 `error` 里，需要时附带日志尾巴
+
+会被拒绝的情况：
+
+| 状态码 | 原因 |
+| --- | --- |
+| 400 | 没配 `startCommand` 或 `workdir`；`workdir` 不存在 |
+| 403 | 服务端 `KILL_ENABLED=false` |
+| 409 | 服务已在运行；或端口被别的进程占用 |
+| 502 | 命令自己退出了（错误信息里带日志尾巴，直接给用户看） |
+| 503 | 当前环境没有可用的宿主执行通道（容器缺 nsenter 等） |
+
+**停止**
+
+```
+POST /api/services/:name/stop
+Content-Type: application/json
+
+{ "signal": "SIGTERM" }   // 默认；"SIGKILL" 直接强杀
+```
+
+> **只停面板自己启动的进程组。** 手工在终端起的服务不在托管记录里，会返回 409
+> 并明确拒绝 —— 要按端口清理请用 §2.7 的 `/kill`。停止**保留注册**，只是进程没了。
+
+**看日志**
+
+```
+GET /api/services/:name/logs?tail=200
+```
+
+返回 `{ logFile, exists, size, truncated, content }`。日志是 stdout/stderr 合流落盘，
+服务没被面板启动过就是空文件。文件不存在时 `exists:false`（不是错误）。
+
+### 2.6 终止 / 杀死服务（最彻底）
 
 ```
 POST /api/services/:name/kill
@@ -186,13 +258,25 @@ Content-Type: application/json
 - 未找到进程 → 404；服务端 `KILL_ENABLED=false` → 403
 - 杀死后如需重新使用该端口，先查 `2.3` 确认
 
-### 2.6 服务端信息
+### 2.7 服务端信息
 
 ```
 GET /api/info
 ```
 
-返回版本、服务数量、`killEnabled`、运行时长等。
+返回版本、服务数量、`killEnabled` / `launchEnabled`、运行时长，以及**启动通道**：
+
+```json
+{
+  "execMode": "container-nsenter",
+  "execDetail": "容器内通过 nsenter(pid 1) 落到宿主，降权 uid=1000 gid=1000 HOME=/home/hx",
+  "hostUid": 1000, "hostGid": 1000, "hostHome": "/home/hx",
+  "dataDir": "/data"
+}
+```
+
+`execMode` 为 `unavailable` 时说明面板无法启动服务，`execReason` 给出原因
+（如缺 nsenter）。此时注册与代理照常可用。
 
 ---
 
@@ -252,6 +336,17 @@ curl -s -X POST "$BASE/api/services/my-blog/kill" \
 
 # 7. 只注销不移除进程
 curl -s -X DELETE "$BASE/api/services/my-blog"
+
+# 8. 面板启动（需注册时带了 workdir + startCommand）
+curl -s -X POST "$BASE/api/services/my-blog/start" \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 9. 看日志尾部
+curl -s "$BASE/api/services/my-blog/logs?tail=100"
+
+# 10. 面板停止（只停面板启的进程组；保留注册）
+curl -s -X POST "$BASE/api/services/my-blog/stop" \
+  -H 'Content-Type: application/json' -d '{"signal":"SIGTERM"}'
 ```
 
 ---
@@ -270,6 +365,14 @@ curl -s -X DELETE "$BASE/api/services/my-blog"
 6. **TTL 用法**：临时代理/一次性任务，注册时给 `ttlMs`（如 `3600000` = 1 小时），
    到期自动下线，避免注册表堆积僵尸条目。
 7. **错误处理**：`ok:false` 时读 `error` 字段；404 = 服务不存在，409 类冲突会以 400 返回。
+8. **要反复起停的服务，优先交给面板托管**：注册时带 `workdir` + `startCommand`，
+   之后重启一律用 `POST /api/services/:name/start`，别自己再拼一遍启动命令 ——
+   面板会做端口就绪判断、日志落盘与运行态记录，你自己起的话面板看不到、也停不掉。
+9. **停自己起的服务**：如果不是通过 `/start` 起的，就别调 `/stop`（会被拒绝，这是设计如此）；
+   用 `DELETE` 注销，或确实要按端口清理时用 `/kill`。
+10. **别把长驻服务交给面板**：面板启动的进程与容器同属一个 cgroup，
+    `docker restart` 会把它们一起带走。长期在线的服务请用 systemd 等机制自托管，
+    面板只当"临时起停 + 看日志"的门面。
 
 ## 6. 常见问题
 
@@ -281,3 +384,12 @@ curl -s -X DELETE "$BASE/api/services/my-blog"
 - **Q：面板显示离线但服务其实在跑？**
   A：健康检查默认打 `healthPath`（默认 `/`）；若服务根路径返回 4xx/超时，请注册时指定
   正确的 `healthPath`。
+- **Q：点「启动」提示"当前环境无法启动"？**
+  A：读 `GET /api/info` 的 `execMode`/`execReason`。容器形态需要容器内有 `nsenter`、
+  宿主上有 `setpriv`，并配好 `HX_WEBX_HOST_UID/GID/HOME`。
+- **Q：启动成功但马上变"已退出"？**
+  A：看面板「日志」或启动失败返回里的日志尾巴。最常见的是命令依赖没装（`uv` 报缺依赖）、
+  路径写错、或前端构建没跑。**别改成"启动后自己再起一遍"** —— 那样面板的托管记录就失真了。
+- **Q：服务是我自己在终端起的，面板「停止」是灰的？**
+  A：设计如此。面板只停自己启动的进程组，避免误杀。要用面板管理就注销后用
+  `/start` 重起；只想清理这一次就用 `/kill`（按端口）。

@@ -1,0 +1,56 @@
+# HX-Webx — 本地服务发现与注册中心
+
+Node + Express 服务端 (`server/`) + React/Vite 前端面板 (`web/`), 跑在容器 `hx-webx` 里
+(`network_mode: host` + `pid: host` + `privileged`, 端口 36000)。
+
+## 布局
+
+| 路径 | 作用 |
+| --- | --- |
+| `server/src/registry.ts` | 服务【声明】注册表, 落盘 `data/registry.json` |
+| `server/src/runtime.ts` | 【派生】运行态 (面板启动过的 PID/日志), 落盘 `data/runtime.json` |
+| `server/src/launcher.ts` | 宿主执行适配器: 通道探测 / nsenter 降权 / 进程组终止 / 日志读写 |
+| `server/src/serviceControl.ts` | 启动、停止、日志的业务逻辑 (路由层只做 HTTP 语义) |
+| `server/src/health.ts` | 在线状态缓存 (每 3s 批量健康检查) |
+| `server/src/routes/api.ts` | `/api` 注册发现与生命周期接口 |
+| `server/src/routes/proxy.ts` | `/proxy/<name>/*` 反向代理 |
+| `web/src/` | 面板 (卡片 / 注册弹窗 / 日志弹窗) |
+| `docs/AI-INTEGRATION.md` | 给 AI / 脚本的接入手册 |
+| `.agents/notes/` | 决策记录 (见下) |
+
+## 常用命令
+
+```bash
+npm run setup       # 安装 server + web 依赖
+npm run dev:server  # 服务端 (tsx watch)
+npm run dev:web     # 前端 (vite, 代理 /api 与 /proxy 到 3000)
+npm run typecheck   # server + web 类型检查
+npm run build       # 构建两端
+npm run verify-notes # 决策记录门禁
+```
+
+## Decision records live in .agents/notes
+
+A change is non-trivial when it alters behavior, architecture, a contract shared across
+files or packages, process or tooling, testing strategy, or an on-disk, wire, or
+configuration format. Every non-trivial change adds or updates one Agent Note in the
+same commit; a purely mechanical local edit is exempt.
+
+1. Before changing a declaration, look for the note cited beside it — a path under
+   `.agents/notes`, usually in a comment or JSDoc clause. Read it first: it records what was
+   already rejected and why.
+2. Prefer updating the note that already owns the decision. Rewrite stale facts in place;
+   do not append change history, and never rewrite a note into a different decision —
+   supersede it and cross-link both.
+3. A new direction starts in `.agents/notes/proposed/{class}/`; on landing it becomes
+   `implemented/{class}/` in the same commit, stated in the present tense, and cited from the
+   code it governs (see item 1). Cite it once, where a reader would otherwise remove the
+   constraint.
+4. Every active note carries `## Alternatives considered`, including a "do nothing or
+   reuse" option, each rival given its strongest argument before it is dismissed.
+5. When a note is fully superseded, move it with `npm run notes:archive`; when a rejected
+   proposal no longer prevents a plausible mistake, delete it.
+
+Run `npm run verify-notes` before pushing. A guarded source change with no note in the
+same change fails CI; to exempt one deliberately, write `.agents/notes/NOTE-EXEMPT.md`
+containing `note-exempt: <why this change needs no note>`.

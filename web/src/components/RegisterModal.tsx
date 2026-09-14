@@ -129,7 +129,7 @@ export function RegisterModal({
               placeholder="例如: my-blog"
               spellCheck={false}
             />
-            <span className="field-hint">唯一标识，AI 或浏览器通过它访问你的服务</span>
+            <span className="field-hint">唯一标识，AI 或浏览器通过它访问你的服务（同时是日志文件名）</span>
           </label>
 
           <div className="field-row">
@@ -204,17 +204,19 @@ export function RegisterModal({
               placeholder="/home/hx/code/my-project"
               spellCheck={false}
             />
-            <span className="field-hint">填了就能在卡片上用 VSCode 一键打开，或复制路径</span>
+            <span className="field-hint">填了就能在卡片上用 VSCode 一键打开、复制路径，并作为「启动」的工作目录</span>
           </label>
           <label className="field">
-            <span className="field-label">启动命令（可选）</span>
+            <span className="field-label">启动命令（可选，配了就能在面板一键启动）</span>
             <input
               value={form.startCommand}
               onChange={(e) => set('startCommand', e.target.value)}
               placeholder="./run.sh start"
               spellCheck={false}
             />
-            <span className="field-hint">在「项目路径」下执行的命令；卡片上可一键复制</span>
+            <span className="field-hint">
+              在「项目路径」下用 bash -lc 执行；可复制，也可以直接在卡片上点「启动」
+            </span>
           </label>
           <label className="field">
             <span className="field-label">TTL 毫秒（可选，0 = 长期有效）</span>

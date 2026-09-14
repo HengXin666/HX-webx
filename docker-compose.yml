@@ -2,10 +2,17 @@
 # HX-Webx Docker Compose 部署
 #
 # 关键点：HX-Webx 的价值在于管理【宿主】上的本地服务——
-# 发现端口、前端代理、终止/杀死进程。因此容器必须以
-# network_mode: host 运行（共享宿主网络栈），否则：
+# 发现端口、前端代理、面板启动/停止、终止/杀死进程。
+# 因此容器必须以 network_mode: host 运行（共享宿主网络栈），否则：
 #   · 容器网络隔离，无法探测宿主端口的占用
 #   · lsof/fuser 反查到的进程、kill 信号都作用于容器内，而非宿主
+#
+# 面板「启动」怎么落到宿主（用户 2026-09-14）：
+#   容器里没有宿主的用户与工具链（uv、node 版本、项目路径全是宿主的），
+#   所以启动走 nsenter -t 1 -m -p -i -u -n 进入宿主命名空间，
+#   再用 setpriv 降权到 HX_WEBX_HOST_UID/GID（默认 1000 = 宿主用户 hx）后执行。
+#   下面的 HX_WEBX_HOST_* 就是告诉它「宿主上的人是谁」——
+#   不设也能跑（默认 1000/1000//home/hx），但换机器必须改。
 #
 # 用法：
 #   docker compose up -d --build
@@ -27,10 +34,17 @@ services:
     environment:
       PORT: "36000"   # 高位端口，3000 留给宿主其他项目
       OPEN_BROWSER: "false"     # 容器内不弹浏览器
+      # 一个开关同时管「终止/杀死」与「面板启动/停止」(见 docs/DECISIONS.md)
       KILL_ENABLED: "true"
-      HX_WEBX_DATA_DIR: /data   # 数据落盘到卷
+      HX_WEBX_DATA_DIR: /data   # 数据落盘到卷（含 logs/ 日志）
+      # ---- 面板「启动」用：容器内查不到宿主用户，必须显式告知 ----
+      # 用宿主 id -u / id -g 核对；容器内 getent passwd 1000 查不到属正常
+      HX_WEBX_HOST_UID: "1000"
+      HX_WEBX_HOST_GID: "1000"
+      HX_WEBX_HOST_HOME: /home/hx
+      HX_WEBX_HOST_PID: "1"     # pid: host 下宿主 init 恒为 1
     volumes:
-      - hx-webx-data:/data      # 持久化注册表 registry.json
+      - hx-webx-data:/data      # 持久化 registry.json + 运行态 runtime.json + 日志 logs/
       # 可选：把宿主项目目录挂进来做数据目录备份场景
       # - /home/hx/Loli/code/AI/HX-webx/data:/data
     # 仅当你改为非 host 网络、需要暴露端口时启用：

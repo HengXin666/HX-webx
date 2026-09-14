@@ -60,7 +60,7 @@ export function Header({
         <div className="brand-logo" aria-hidden="true"></div>
         <div>
           <h1 className="brand-name">HX-Webx</h1>
-          <p className="brand-sub">本地服务发现中心 · 一键注册 / 代理 / 终止</p>
+          <p className="brand-sub">本地服务发现中心 · 一键注册 / 启动 / 代理 / 终止</p>
         </div>
       </div>
       <div className="stats">
@@ -78,6 +78,23 @@ const SOURCE_LABEL: Record<ServiceView['source'], string> = {
   cli: 'CLI',
 };
 
+/** 面板托管运行态的徽章文案（用户 2026-09-14 新增「启动」时一并引入） */
+function runBadge(run: ServiceView['run']): { cls: string; text: string } | null {
+  switch (run.state) {
+    case 'running':
+      return {
+        cls: 'badge-running',
+        text: run.daemonized ? '运行中(守护)' : `运行中${run.pid ? ` #${run.pid}` : ''}`,
+      };
+    case 'failed':
+      return { cls: 'badge-failed', text: '已退出' };
+    case 'stopped':
+      return { cls: 'badge-stopped', text: '已停止' };
+    default:
+      return null; // unmanaged：没托管过就不贴徽章，避免误导
+  }
+}
+
 export function ServiceCard({
   svc,
   proxyUrl,
@@ -86,7 +103,11 @@ export function ServiceCard({
   onUnregister,
   onTerminate,
   onKill,
+  onStart,
+  onStop,
+  onOpenLogs,
   onCopyText,
+  starting,
 }: {
   svc: ServiceView;
   proxyUrl: string;
@@ -95,25 +116,36 @@ export function ServiceCard({
   onUnregister: () => void;
   onTerminate: () => void;
   onKill: () => void;
+  /** 面板启动（★ 用户 2026-09-14） */
+  onStart: () => void;
+  /** 面板停止（只停面板启动的进程组） */
+  onStop: () => void;
+  onOpenLogs: () => void;
   /** 复制任意文本 (路径 / 启动命令) */
   onCopyText: (text: string, label: string) => void;
+  starting: boolean;
 }) {
-  const [confirm, setConfirm] = useState<'none' | 'terminate' | 'kill' | 'unregister'>('none');
+  const [confirm, setConfirm] = useState<'none' | 'terminate' | 'kill' | 'unregister' | 'stop'>('none');
+  const [showLog, setShowLog] = useState(false);
 
   const origin = `${svc.protocol}://${svc.host}:${svc.port}`;
   const basePath = svc.path && svc.path !== '/' ? svc.path : '';
   const direct = `${origin}${basePath}/`;
+  const run = svc.run;
+  const badge = runBadge(run);
 
   const meta = useMemo(() => {
     const m = [
-      `PID 状态: ${svc.online ? '在线' : svc.failCount > 0 ? `失败×${svc.failCount}` : '未知'}`,
+      `健康: ${svc.online ? '在线' : svc.failCount > 0 ? `失败×${svc.failCount}` : '未知'}`,
       `来源: ${SOURCE_LABEL[svc.source]}`,
       `TTL: ${svc.ttlMs > 0 ? fmtTime(svc.updatedAt + svc.ttlMs) : '长期'}`,
       `注册于: ${fmtTime(svc.createdAt)}`,
     ];
+    if (run.state === 'running' && run.uptimeSec !== null) m.push(`已运行: ${fmtUptime(run.uptimeSec)}`);
+    if (run.note) m.push(run.note);
     if (svc.healthPath) m.push(`健康检查: ${svc.healthPath}`);
     return m;
-  }, [svc]);
+  }, [svc, run]);
 
   const confirmBtn = (
     <div className="confirm-row">
@@ -121,6 +153,12 @@ export function ServiceCard({
         <>
           <span className="confirm-hint">优雅终止 (SIGTERM)？</span>
           <button className="btn btn-sm btn-warn" onClick={onTerminate}>确认终止</button>
+        </>
+      )}
+      {confirm === 'stop' && (
+        <>
+          <span className="confirm-hint">停止面板启动的进程组？</span>
+          <button className="btn btn-sm btn-warn" onClick={onStop}>确认停止</button>
         </>
       )}
       {confirm === 'kill' && (
@@ -146,6 +184,7 @@ export function ServiceCard({
           <StatusDot online={svc.online} failCount={svc.failCount} />
           <h3 className="card-title" title={svc.name}>{svc.name}</h3>
           <span className={`badge badge-${svc.source}`}>{SOURCE_LABEL[svc.source]}</span>
+          {badge && <span className={`badge ${badge.cls}`} title={run.note ?? ''}>{badge.text}</span>}
           {svc.ttlMs > 0 && <span className="badge badge-ttl">TTL</span>}
         </div>
         <div className="card-actions">
@@ -166,7 +205,8 @@ export function ServiceCard({
             <code className="endpoint-url" title={proxyUrl}>{proxyUrl}</code>
           </div>
         </div>
-        {/* ★ 项目路径 + 启动命令 (用户 2026-09-13): 一键 VSCode 打开 / 复制 */}
+        {/* ★ 项目路径 + 启动命令 (用户 2026-09-13): 一键 VSCode 打开 / 复制
+            ★ 用户 2026-09-14: 现在还能直接在面板「启动」，不用切终端 */}
         {(svc.workdir || svc.startCommand) && (
           <div className="devinfo">
             {svc.workdir && (
@@ -203,6 +243,16 @@ export function ServiceCard({
             <span key={i} className="meta-item">{m}</span>
           ))}
         </div>
+
+        {/* 启动失败/已退出时，直接把日志尾巴摊开，省得再点一次日志按钮 */}
+        {run.state === 'failed' && run.recentLog.trim() && (
+          <div className="log-inline-wrap">
+            <button className="btn btn-xs btn-ghost" onClick={() => setShowLog((v) => !v)}>
+              {showLog ? '收起日志' : '查看退出日志'}
+            </button>
+            {showLog && <pre className="log-inline">{run.recentLog.trim()}</pre>}
+          </div>
+        )}
       </div>
 
       <div className="card-foot">
@@ -210,9 +260,28 @@ export function ServiceCard({
           confirmBtn
         ) : (
           <>
-            <button className="btn btn-sm btn-outline" onClick={() => setConfirm('unregister')}>移除</button>
-            <button className="btn btn-sm btn-outline" onClick={() => setConfirm('terminate')}>终止</button>
-            <button className="btn btn-sm btn-danger-outline" onClick={() => setConfirm('kill')}>杀死</button>
+            <div className="card-foot-run">
+              <button
+                className="btn btn-sm btn-primary"
+                title={run.canStart ? '在项目路径下执行启动命令' : run.startBlockedReason}
+                disabled={!run.canStart || starting}
+                onClick={onStart}
+              >
+                {starting ? '启动中…' : '启动'}
+              </button>
+              <button
+                className="btn btn-sm btn-outline"
+                title={run.canStop ? '停止面板启动的进程组' : run.stopBlockedReason}
+                disabled={!run.canStop}
+                onClick={() => setConfirm('stop')}
+              >停止</button>
+              <button className="btn btn-sm btn-outline" onClick={onOpenLogs} title="查看该服务的日志">日志</button>
+            </div>
+            <div className="card-foot-manage">
+              <button className="btn btn-sm btn-outline" onClick={() => setConfirm('unregister')}>移除</button>
+              <button className="btn btn-sm btn-outline" onClick={() => setConfirm('terminate')}>终止</button>
+              <button className="btn btn-sm btn-danger-outline" onClick={() => setConfirm('kill')}>杀死</button>
+            </div>
           </>
         )}
       </div>

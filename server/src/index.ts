@@ -4,7 +4,9 @@ import { existsSync } from 'node:fs';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import morgan from 'morgan';
 import { Registry } from './registry.js';
+import { RuntimeStore } from './runtime.js';
 import { HealthMonitor } from './health.js';
+import { ServiceControl } from './serviceControl.js';
 import { createApiRouter, markStartedAt } from './routes/api.js';
 import { createProxyRouter } from './routes/proxy.js';
 import { openBrowser } from './processUtils.js';
@@ -21,7 +23,9 @@ const DATA_DIR = path.resolve(process.env.HX_WEBX_DATA_DIR ?? path.join(PROJECT_
 markStartedAt(Date.now());
 
 const registry = new Registry(DATA_DIR);
+const runtime = new RuntimeStore(DATA_DIR);
 const health = new HealthMonitor();
+const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
 
 const app = express();
 app.disable('x-powered-by');
@@ -29,7 +33,7 @@ app.use(morgan('dev'));
 app.use(express.json({ limit: '256kb' }));
 
 // ---- API ----
-app.use('/api', createApiRouter(registry, health, { killEnabled: KILL_ENABLED }));
+app.use('/api', createApiRouter(registry, health, control, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR }));
 
 // ---- 前端代理 ----
 app.use('/proxy', createProxyRouter(registry, health));
@@ -58,13 +62,18 @@ if (existsSync(webDist)) {
   });
 }
 
-// 周期任务：清扫过期 TTL 服务 + 后台健康检查
+// 周期任务：清扫过期 TTL 服务 + 后台健康检查 + 托管进程对账
 setInterval(() => {
   const expired = registry.sweepExpired();
   if (expired.length > 0) {
     console.log(`[sweep] 已移除过期服务: ${expired.join(', ')}`);
   }
-  health.prune(new Set(registry.list().map((s) => s.name)));
+  // 被移除的注册项，其托管记录也一并清掉（避免 runtime.json 堆积僵尸条目）
+  for (const name of expired) runtime.remove(name);
+  const known = new Set(registry.list().map((s) => s.name));
+  health.prune(known);
+  const dropped = control.pruneOrphans(known);
+  if (dropped.length > 0) console.log(`[sweep] 清理无效托管记录: ${dropped.join(', ')}`);
   if (registry.list().length > 0) {
     health.checkMany(registry.list()).catch(() => undefined);
   }
@@ -75,6 +84,12 @@ app.use((req: Request, res: Response) => {
   res.status(404).json({ ok: false, error: `未找到: ${req.method} ${req.path}` });
 });
 
+/** 启动时对账一次：把"上次进程已死"的托管记录改判，不假装还在跑 */
+const stale = runtime.reconcile();
+if (stale.length > 0) {
+  console.log(`[runtime] 重启对账：${stale.map((n) => `${n} → 进程已不存在`).join(', ')}`);
+}
+
 app.listen(PORT, () => {
   console.log('──────────────────────────────────────────────');
   console.log(`  HX-Webx Registry 已启动`);
@@ -83,6 +98,8 @@ app.listen(PORT, () => {
   console.log(`  代理前缀:  http://localhost:${PORT}/proxy/<name>/*`);
   console.log(`  数据目录:  ${DATA_DIR}`);
   console.log(`  kill 功能: ${KILL_ENABLED ? '已启用' : '已禁用 (KILL_ENABLED=false)'}`);
+  console.log(`  启动通道:  ${control.host.mode} — ${control.host.detail}`);
+  if (!KILL_ENABLED) console.log('  注意: 启动/停止与 kill 共用 KILL_ENABLED, 当前一并禁用');
   console.log('──────────────────────────────────────────────');
   if (OPEN_BROWSER) {
     openBrowser(`http://localhost:${PORT}`).catch(() => undefined);

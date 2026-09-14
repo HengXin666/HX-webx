@@ -7,17 +7,19 @@ import { checkHealth } from './processUtils.js';
 
 const CHECK_COOLDOWN_MS = 3000;
 
+/** 只缓存「在线与否」这类运行态；托管字段每次由路由层现算（进程随时会死） */
+type ProbedRuntime = Omit<ServiceRuntime, 'run' | 'name'>;
+
 export class HealthMonitor {
-  private states = new Map<string, ServiceRuntime>();
+  private states = new Map<string, ProbedRuntime>();
   private inFlight = new Map<string, Promise<boolean>>();
 
   constructor(private checkFn: (s: RegisteredService) => Promise<boolean> = (s) =>
     checkHealth(s.host, s.port, s.protocol, s.healthPath ?? '/')) {}
 
-  get(name: string): ServiceRuntime {
+  get(name: string): ProbedRuntime {
     return (
       this.states.get(name) ?? {
-        name,
         online: false,
         lastCheckedAt: null,
         failCount: 0,
@@ -33,7 +35,7 @@ export class HealthMonitor {
   }
 
   /** 检查单个服务；带冷却与并发合并 */
-  async check(service: RegisteredService): Promise<ServiceRuntime> {
+  async check(service: RegisteredService): Promise<ProbedRuntime> {
     const now = Date.now();
     const prev = this.get(service.name);
     if (
@@ -49,8 +51,7 @@ export class HealthMonitor {
       this.inFlight.set(service.name, p);
       p.finally(() => this.inFlight.delete(service.name)).catch(() => undefined);
       const ok = await p;
-      const next: ServiceRuntime = {
-        name: service.name,
+      const next: ProbedRuntime = {
         online: ok,
         lastCheckedAt: Date.now(),
         failCount: ok ? 0 : prev.failCount + 1,
@@ -60,7 +61,6 @@ export class HealthMonitor {
     }
     const ok = await this.inFlight.get(service.name)!;
     return {
-      name: service.name,
       online: ok,
       lastCheckedAt: Date.now(),
       failCount: ok ? 0 : prev.failCount + 1,

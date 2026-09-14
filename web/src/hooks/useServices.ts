@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ApiResponse, PortQueryResult, RegisterRequest, ServiceView, ServerInfo } from '../types';
+import type {
+  ApiResponse,
+  LaunchResult,
+  LogResult,
+  PortQueryResult,
+  RegisterRequest,
+  ServiceView,
+  ServerInfo,
+  StopResult,
+} from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -27,6 +36,12 @@ export interface UseServicesResult {
   register: (req: RegisterRequest) => Promise<ServiceView>;
   unregister: (name: string) => Promise<void>;
   kill: (name: string, signal: 'SIGTERM' | 'SIGKILL') => Promise<unknown>;
+  /** 面板启动（在 workdir 下跑 startCommand） */
+  start: (name: string) => Promise<LaunchResult>;
+  /** 面板停止（只停面板自己启动的进程组） */
+  stop: (name: string, signal?: 'SIGTERM' | 'SIGKILL') => Promise<StopResult>;
+  /** 读日志尾巴 */
+  logs: (name: string, tail?: number) => Promise<LogResult>;
   queryPort: (port: number) => Promise<PortQueryResult>;
 }
 
@@ -90,9 +105,40 @@ export function useServices(): UseServicesResult {
     [refresh],
   );
 
+  /** 启动：失败信息里常带多行日志尾巴，原样抛出交给调用方展示 */
+  const start = useCallback(
+    async (name: string) => {
+      const result = await request<LaunchResult>(`/api/services/${encodeURIComponent(name)}/start`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await refresh();
+      return result;
+    },
+    [refresh],
+  );
+
+  const stop = useCallback(
+    async (name: string, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM') => {
+      const result = await request<StopResult>(`/api/services/${encodeURIComponent(name)}/stop`, {
+        method: 'POST',
+        body: JSON.stringify({ signal }),
+      });
+      await refresh();
+      return result;
+    },
+    [refresh],
+  );
+
+  const logs = useCallback(async (name: string, tail = 200) => {
+    return request<LogResult>(
+      `/api/services/${encodeURIComponent(name)}/logs?tail=${encodeURIComponent(String(tail))}`,
+    );
+  }, []);
+
   const queryPort = useCallback(async (port: number) => {
     return request<PortQueryResult>(`/api/ports/${port}`);
   }, []);
 
-  return { services, info, loading, error, refresh, register, unregister, kill, queryPort };
+  return { services, info, loading, error, refresh, register, unregister, kill, start, stop, logs, queryPort };
 }
