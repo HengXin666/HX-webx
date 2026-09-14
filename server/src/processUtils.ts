@@ -143,6 +143,46 @@ export function killProcess(pid: number, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTER
 }
 
 /**
+ * 拼服务地址。
+ * 决策见 .agents/notes/implemented/bug-fix/2026-09-14-loopback-dual-stack-health.md
+ *
+ * **回环地址要按两种栈都试一遍**：`127.0.0.1` 与 `::1` 都表示"本机回环"，
+ * 但一个服务只监听其中一个。Node 解析 `localhost` 用哪一栈由运行时 DNS 顺序决定，
+ * 于是常见的坑：Vite 默认只监听 `[::1]`，而 Node 把 `localhost` 解析成 `127.0.0.1` ——
+ * 「面板显示离线、浏览器打开却好好的」。注册项写死 `127.0.0.1` 同样会中招。
+ *
+ * 所以三个回环写法视为同一件事，探测时两栈都试（先试用户写的那一族），
+ * 非回环 host 名（局域网/域名）原样传，不做猜测。
+ * 回环上被拒是立即失败（ECONNREFUSED）而非等超时，所以多试一次几乎不花时间。
+ */
+export function candidateHosts(host: string): string[] {
+  const v4 = '127.0.0.1';
+  const v6 = '[::1]';
+  switch (host) {
+    case '::1':
+    case '[::1]':
+      return [v6, v4];
+    case '127.0.0.1':
+      return [v4, v6];
+    case 'localhost':
+      return ['localhost', v4, v6];
+    default:
+      return [host];
+  }
+}
+
+/** 服务基址的候选列表（每个候选项都带自己的 host，见 candidateHosts） */
+export function serviceBaseUrls(host: string, port: number, protocol: 'http' | 'https'): string[] {
+  const urls = candidateHosts(host).map((h) => `${protocol}://${h}:${port}`);
+  return [...new Set(urls)];
+}
+
+/** 把 healthPath 规整成以 / 开头 */
+export function normalizePath(healthPath: string): string {
+  return healthPath.startsWith('/') ? healthPath : `/${healthPath}`;
+}
+
+/**
  * 对目标服务执行健康检查：GET {base}{healthPath}，期望 2xx/3xx。
  * 超时视为失败。
  */
@@ -153,7 +193,28 @@ export async function checkHealth(
   healthPath: string,
   timeoutMs = 2000,
 ): Promise<boolean> {
-  const url = `${protocol}://${host}:${port}${healthPath.startsWith('/') ? healthPath : `/${healthPath}`}`;
+  for (const h of candidateHosts(host)) {
+    if (await checkHealthOnce(h, port, protocol, healthPath, timeoutMs)) return true;
+  }
+  return false;
+}
+
+async function checkHealthOnce(
+  host: string,
+  port: number,
+  protocol: 'http' | 'https',
+  healthPath: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  return checkHealthUrl(`${protocol}://${host}:${port}`, healthPath, timeoutMs);
+}
+
+/**
+ * 对**一个确定的基址**探活。与 checkHealth 的区别：checkHealth 会替你把回环两栈都试一遍，
+ * 而这里只试给定的这一个 —— 需要区分"到底哪个基址通"时用它（比如代理要挑一个固定 target）。
+ */
+export async function checkHealthUrl(baseUrl: string, healthPath: string, timeoutMs = 2000): Promise<boolean> {
+  const url = `${baseUrl}${normalizePath(healthPath)}`;
   try {
     const res = await fetch(url, {
       method: 'GET',

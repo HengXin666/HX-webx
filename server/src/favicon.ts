@@ -20,6 +20,12 @@
  * 缓存只是加速，随时可从来源重建 —— 重启即回到"未缓存"状态，不会有过期事实。
  */
 import type { RegisteredService } from './types.js';
+import { serviceBaseUrls } from './processUtils.js';
+
+/** 图标候选基址：localhost / 双栈要都试，见 processUtils.candidateHosts */
+function originsOf(svc: RegisteredService): string[] {
+  return serviceBaseUrls(svc.host, svc.port, svc.protocol);
+}
 
 /** 图标最大 512KB：再大就不是图标了 */
 const MAX_BYTES = 512 * 1024;
@@ -48,11 +54,6 @@ export interface ServiceIcon {
 interface CacheEntry {
   icon: ServiceIcon | null;
   expiresAt: number;
-}
-
-/** 服务来源地址：{protocol}://{host}:{port} */
-function originOf(svc: RegisteredService): string {
-  return `${svc.protocol}://${svc.host}:${svc.port}`;
 }
 
 /** 把可能是相对路径的地址补成绝对地址 */
@@ -174,39 +175,42 @@ export function pickManifestIcon(manifestJson: unknown, manifestUrl: string): st
 
 /** 发现一个服务可用的图标地址（不下载） */
 async function discoverIconUrl(svc: RegisteredService): Promise<string | null> {
-  const origin = originOf(svc);
+  const origins = originsOf(svc);
 
   // ① 显式指定优先
   const explicit = svc.icon?.trim();
   if (explicit) {
-    const abs = /^https?:\/\//i.test(explicit) ? explicit : absolutize(explicit, `${origin}/`);
+    const abs = /^https?:\/\//i.test(explicit) ? explicit : absolutize(explicit, `${origins[0]}/`);
     if (abs) return abs;
   }
 
   // ② 依次尝试可能承载 <link rel="icon"> 的页面（healthPath 往往只是 JSON 健康端点，见文件头第 3 条）
-  for (const pageUrl of pageCandidates(svc, origin)) {
-    const page = await fetchLimited(pageUrl);
-    if (!page || !looksLikeHtml(page)) continue;
+  //    外层再套一层候选基址：localhost 的 IPv4/IPv6 两种解析都要试过（见 processUtils.candidateHosts）
+  for (const origin of origins) {
+    for (const pageUrl of pageCandidates(svc, origin)) {
+      const page = await fetchLimited(pageUrl);
+      if (!page || !looksLikeHtml(page)) continue;
 
-    const html = page.body.toString('utf-8');
-    const { icons, manifest } = extractIconCandidates(html, pageUrl);
+      const html = page.body.toString('utf-8');
+      const { icons, manifest } = extractIconCandidates(html, pageUrl);
 
-    if (manifest) {
-      const mf = await fetchLimited(manifest);
-      if (mf) {
-        try {
-          const picked = pickManifestIcon(JSON.parse(mf.body.toString('utf-8')), manifest);
-          if (picked) return picked;
-        } catch {
-          /* manifest 不是合法 JSON，继续用 link 候选 */
+      if (manifest) {
+        const mf = await fetchLimited(manifest);
+        if (mf) {
+          try {
+            const picked = pickManifestIcon(JSON.parse(mf.body.toString('utf-8')), manifest);
+            if (picked) return picked;
+          } catch {
+            /* manifest 不是合法 JSON，继续用 link 候选 */
+          }
         }
       }
+      if (icons.length > 0) return icons[0]!;
     }
-    if (icons.length > 0) return icons[0]!;
   }
 
   // ③ 约定位置
-  return `${origin}/favicon.ico`;
+  return `${origins[0]}/favicon.ico`;
 }
 
 /** 页面候选：根路径优先（面板入口），其次注册的 path 前缀与 healthPath */
@@ -233,7 +237,7 @@ export class IconCache {
 
   /** 缓存键：服务名 + 来源 + 显式图标（注册项改了就该重取） */
   private keyOf(svc: RegisteredService): string {
-    return `${svc.name}|${originOf(svc)}|${svc.healthPath ?? ''}|${svc.icon ?? ''}`;
+    return `${svc.name}|${svc.host}:${svc.port}|${svc.healthPath ?? ''}|${svc.icon ?? ''}`;
   }
 
   /** 取图标；没有就返回 null（调用方转 404，前端退回默认图标） */
