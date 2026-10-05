@@ -50,7 +50,20 @@ export type OpsEventType =
   | 'notify.skipped'
   | 'notify.unavailable'
   | 'notify.failed'
-  | 'autostart.run';
+  | 'autostart.run'
+  // ---- 统一认证 (2026-10-05) ----
+  // 登录成功/失败必须进事件流: 面板绑在 *:36000 (非仅回环), 爆破尝试要留痕,
+  // 否则"谁在什么时候试过登进来"无从查证 —— 这是认证中心的基本审计面。
+  | 'auth.login'
+  | 'auth.login_failed'
+  // ---- 定时提醒 (2026-10-05) ----
+  // 提醒是"该响的时候必须响"的东西, 所以既要记**触发**(证明它响过),
+  // 也要记**用户何时关掉**(证明它是被动关的还是自己消失的)。
+  // 少了后者, "提醒没生效"与"我关太快没看见"就分不清。
+  | 'reminder.created'
+  | 'reminder.updated'
+  | 'reminder.deleted'
+  | 'reminder.fired';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 

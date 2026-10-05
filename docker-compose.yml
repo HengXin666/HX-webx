@@ -34,6 +34,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # HX-UI 是**仓库外**的 file: 依赖 (前端 web/package.json 用 @hx/ui)。
+      # 构建上下文默认只有本仓库目录, 所以单独把它挂成第二个上下文;
+      # Dockerfile 里 `COPY --from=hxui / /HXLoLis/components/HX-UI` 消费它。
+      # 为什么挂到那个特定路径: 要让容器内的相对路径推导与宿主**完全一致**
+      # （web/../../../HXLoLis/... -> /HXLoLis/...）, 这样不需要为容器
+      # 改 package.json —— 改声明会让 lock 与宿主不一致, 产生"只有容器里错"的鬼问题。
+      # 路径是本机约定; 换机器时改这里。
+      additional_contexts:
+        hxui: /home/hx/Loli/code/HXLoLis/components/HX-UI
     image: hx-webx:latest
     container_name: hx-webx
     restart: unless-stopped
@@ -63,6 +72,18 @@ services:
       #              60s 内连崩 3 次 -> 熔断 30s；连续熔断 2 次 -> 自动停用看护并落盘警告。
       # 设 false 只关闭「自动重启」，事件流与桌面通知仍照常工作。
       HX_WEBX_WATCHDOG: "true"
+      # ---- 本地统一认证中心（2026-10-05）----
+      # on(默认) = /api 与 /proxy 下的一切都要凭据, 只有 /api/auth/* 例外。
+      # 为什么默认必须是 on: 面板端口绑在 *:36000 (非仅回环), 而它的启动通道是
+      #   nsenter -t 1 进宿主执行命令 —— 也就是「能访问 36000 = 能在宿主上跑命令」。
+      # 首次启动会把随机口令打进容器日志 (docker logs / 面板「日志」都能看到),
+      # 也可在卷里读 data/INITIAL-PASSWORD.txt (读后请删)。
+      HX_WEBX_AUTH: "on"
+      # 初始用户名。口令不要写死在 compose 里 —— 留空则由服务端生成随机口令并打印一次,
+      # 比在这里硬编码一个能进 git 的明文好。要固定口令就用 HX_WEBX_AUTH_PASSWORD。
+      HX_WEBX_AUTH_USER: "admin"
+      # 脚本调用 /api 用的 Bearer token 落盘位置（宿主视角, 容器经 /proc/1/root 写入）。
+      HX_WEBX_HOST_TOKEN_PATH: /proc/1/root/home/hx/.hxwebx/agent-token
     volumes:
       - hx-webx-data:/data      # 持久化 registry.json + 运行态 runtime.json + 日志 logs/
       # 可选：把宿主项目目录挂进来做数据目录备份场景

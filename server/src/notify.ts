@@ -38,6 +38,31 @@ export interface NotifyRequest {
   urgency?: NotifyUrgency;
   /** 同一 tag 在去重窗口内只发一条（KDE 会拒掉重复通知） */
   tag?: string;
+  /**
+   * 图标：库存图标名（如 `dialog-warning`）或**宿主视角**的文件绝对路径。
+   *
+   * 路径必须是宿主视角的（`/home/hx/...`），不是容器视角
+   * （`/proc/1/root/home/hx/...`）—— notify-send 经 nsenter 跑在宿主 mount
+   * namespace 里，前缀会解析不到。与 notifySend() 里 hostPath/execPath 的分工同源。
+   */
+  icon?: string;
+  /**
+   * 通知自身的过期时间（ms）。**`0` = 永不自动消失**（"必须手动关闭"就靠它）。
+   *
+   * 与 `waitTimeoutMs` 是两件事，别混：
+   *   - 本字段是**通知气泡**在屏幕上的存活时间（交给 daemon）；
+   *   - `waitTimeoutMs` 是**我们等子进程**的上限（本进程自己的保护）。
+   * 另外实测 KDE 只有 `critical` 才真正忽略超时；`normal` 下 `-t 0` 仍可能被收走。
+   */
+  expireMs?: number;
+  /** 动作按钮。给了它 notify-send 会自动 `-w`（等待用户点选） */
+  actions?: Array<{ name: string; label: string }>;
+  /** 一直等到通知被关闭为止；`-w` 让"用户什么时候关的"变成可观测事实 */
+  wait?: boolean;
+  /** `wait` 模式的等待上限，默认 24h —— 防止进程无限堆积 */
+  waitTimeoutMs?: number;
+  /** 额外 hint（如 `string:sound-file:/path/x.oga` 让通知自带音效） */
+  hints?: Array<{ type: string; name: string; value: string }>;
 }
 
 export interface NotifyResult {
@@ -46,6 +71,10 @@ export interface NotifyResult {
   reason?: string;
   /** 命中去重窗口，主动放弃（不是失败） */
   deduped?: boolean;
+  /** 用户点选的 action 名（仅 `actions` 模式下有值） */
+  selectedAction?: string;
+  /** 通知被关闭的方式：`action`（点了按钮）/ `closed`（被关掉）/ `timeout` */
+  closed?: 'action' | 'closed' | 'timeout';
 }
 
 /** 同一 tag 在这个窗口内只发一条 —— 实测 KDE 会用 ExcessNotificationGeneration 拒收更快的重复 */
@@ -97,7 +126,7 @@ function parseEnviron(raw: string): Record<string, string> {
  * 通知服务 (org.freedesktop.Notifications) 挂在它上面; 只有 DISPLAY 的进程
  * (比如 Xvfb 里的 headless 浏览器) 抄过来也发不出通知。
  *
- * ★ `busSocketOk` 的存在性校验**必须走 `hostRoot`**（容器形态是 `/proc/1/root`）。
+ * `busSocketOk` 的存在性校验**必须走 `hostRoot`**（容器形态是 `/proc/1/root`）。
  *   `DBUS_SESSION_BUS_ADDRESS` 里的路径是**宿主视角**（`unix:path=/run/user/1000/bus`），
  *   而容器里那个 `/run/user/1000` 根本不存在（实测：容器内 `No such file or directory`，
  *   宿主视角 `/proc/1/root/run/user/1000/bus` 才是那个 socket）。
@@ -179,9 +208,27 @@ export class Notifier {
   }
 
   /**
+   * 暴露探测到的**桌面会话环境变量**，供别的模块在宿主上执行命令时复用。
+   *
+   * 为什么必须走这里而不是各自去扫 /proc: 桌面环境变量（`XDG_RUNTIME_DIR`、
+   * `DBUS_SESSION_BUS_ADDRESS`、`WAYLAND_DISPLAY`、`XAUTHORITY`）**不是可选的装饰**——
+   * 少了 `XDG_RUNTIME_DIR`, `paplay` 会 `Connection refused`（实测退出码 1），
+   * 因为 PulseAudio 的 socket 地址就在那里。而探测逻辑（扫 /proc 找桌面进程、
+   * 校验总线 socket 真的存在、`XAUTHORITY` 每会话随机所以必须现读）在 `probe()` 里
+   * 已经完整实现且带缓存。
+   *
+   * 实测踩过（2026-10-05）: 提醒引擎自己拼 nsenter 命令去播音频, 只传了 HOME,
+   * 于是**声音一次都没响过** —— 而通知气泡一切正常, 所以看起来"功能是好的"。
+   * 这类"两个调用方各自实现同一件事, 一个对了一个漏了"是最容易漏的缺陷形态。
+   */
+  desktopEnv(): Record<string, string> | null {
+    return this.probe().session?.env ?? null;
+  }
+
+  /**
    * notify-send 在哪、以及该用哪个路径执行它。
    *
-   * ★ 这两个答案**不是一个路径**，分开是必须的：
+   * 这两个答案**不是一个路径**，分开是必须的：
    *   · **存在性判断**查宿主根（`/proc/1/root/usr/bin/notify-send`）——
    *     容器里没有 notify-send，nsenter 切进宿主 mount namespace 之后才解析得到；
    *   · **执行时传的路径**必须是宿主视角的 `/usr/bin/notify-send` ——
@@ -230,6 +277,13 @@ export class Notifier {
 
   /**
    * 发一条通知。**永远 resolve** —— 失败在返回值里说明，不抛异常（见类注释第 1 条）。
+   *
+   * ## 去重与限流在"必须手动关闭"场景下的例外
+   *
+   * 去重窗口与每分钟上限是为**看护类**通知设计的（KDE 会因过密拒收）。但定时提醒
+   * 天然是"隔 40 分钟一次"，永远不会撞上这两个窗口 —— 所以这里**不需要**为提醒放宽判据，
+   * 直接用同一套即可。反过来说，如果哪天有人想让提醒"每 10 秒催一次"，
+   * 那会被这里挡掉：那是刻意的，10 秒一条会先把通知守护进程惹毛（并让你养成无视它的习惯）。
    */
   async send(req: NotifyRequest): Promise<NotifyResult> {
     const probe = this.probe();
@@ -238,20 +292,46 @@ export class Notifier {
       return { ok: false, reason: probe.reason ?? '通知通道不可用' };
     }
 
-    // 去重：KDE 会拒掉重复通知，与其让它拒收不如我们主动放弃并如实记账
+    // 去重：KDE 会拒掉重复通知，与其让它拒收不如我们主动放弃并如实记账。
+    //
+    // 去重与限流**都只对"可重复的嘈杂通知"生效**（看护重启、事件播报），
+    // 对**用户亲手配置的提醒**要整体绕开 —— 见 NEEDS_ACTION_* 两条注释。
+    const needsAction = (req.actions?.length ?? 0) > 0 || req.wait === true;
     const tag = req.tag ?? `${req.urgency ?? 'normal'}:${req.title}`;
-    const last = this.lastSent.get(tag);
-    if (last !== undefined && Date.now() - last < NOTIFY_DEDUPE_MS) {
-      return { ok: false, deduped: true, reason: `${NOTIFY_DEDUPE_MS / 1000}s 内已发过同类通知，主动放弃` };
+    if (!needsAction) {
+      const last = this.lastSent.get(tag);
+      if (last !== undefined && Date.now() - last < NOTIFY_DEDUPE_MS) {
+        return { ok: false, deduped: true, reason: `${NOTIFY_DEDUPE_MS / 1000}s 内已发过同类通知，主动放弃` };
+      }
     }
     this.recent = this.recent.filter((t) => Date.now() - t < 60_000);
-    if (this.recent.length >= NOTIFY_MAX_PER_MINUTE) {
+    // NEEDS_ACTION 绕过每分钟上限。
+    //
+    // 实测踩过**两次**（2026-10-05）: 容器一重建, 看护会同时拉起 8 个服务并各发一条
+    // "服务已恢复", 瞬间打满 6 条配额 —— 于是**用户刚点下「立即提醒」的那条关键提醒
+    // 被静默丢弃**, 事件流里记的是"已达上限, 本条被丢弃"。
+    //
+    // 这个判据错误在于把两类完全不同的通知混在一个配额里:
+    //   · 看护通知是**可合并的、可丢的**（丢一条"某服务恢复了"没有损失, 下一轮还会来）;
+    //   · 带按钮的提醒是**不可丢的** —— 用户配它就是为了"该响时必须响",
+    //     而且它频率极低（人家是隔 40 分钟一条），根本造不成刷屏。
+    // 所以绕过是有边界的: 只对**必须人工响应**的通知绕, 不是把限流整个关掉。
+    // 频率失控的风险由"提醒间隔下限 1 分钟"单独兜住（见 reminders.ts）。
+    if (!needsAction && this.recent.length >= NOTIFY_MAX_PER_MINUTE) {
       return { ok: false, reason: `已达到每分钟 ${NOTIFY_MAX_PER_MINUTE} 条上限，本条被丢弃` };
     }
 
     const urgency = req.urgency ?? 'normal';
-    const argv = ['-u', urgency, '-a', 'HX-WebX', '-i', iconFor(urgency), req.title, req.body];
-    const result = await this.spawnNotify(session, argv);
+    const argv = ['-u', urgency, '-a', 'HX-WebX', '-i', req.icon ?? iconFor(urgency)];
+    if (req.expireMs !== undefined) argv.push('-t', String(req.expireMs));
+    for (const h of req.hints ?? []) argv.push('-h', `${h.type}:${h.name}:${h.value}`);
+    for (const a of req.actions ?? []) argv.push('-A', `${a.name}=${a.label}`);
+    // 有 actions 时 notify-send 会自动 -w；显式要求等待时也加上。
+    // 两者都指向同一件事：把子进程留着，直到用户关了它（或点了按钮）。
+    if (req.wait || (req.actions?.length ?? 0) > 0) argv.push('-w');
+    argv.push(req.title, req.body);
+
+    const result = await this.spawnNotify(session, argv, req.waitTimeoutMs);
     if (result.ok) {
       this.lastSent.set(tag, Date.now());
       this.recent.push(Date.now());
@@ -259,12 +339,18 @@ export class Notifier {
     return result;
   }
 
-  private spawnNotify(session: DesktopSession, argv: string[]): Promise<NotifyResult> {
+  private spawnNotify(
+    session: DesktopSession,
+    argv: string[],
+    waitTimeoutMs?: number,
+  ): Promise<NotifyResult> {
     const host = this.opts.host;
     // 环境变量必须在命令之前赋值（bash -lc 里 `VAR=x cmd` 的形式）
     const envPrefix = Object.entries(session.env)
       .map(([k, v]) => `${k}=${shq(v)}`)
       .join(' ');
+    // 带 -A 时 notify-send 会把选中的 action 名打到 **stdout**，所以那种情况要收 stdout。
+    const wantsStdout = argv.includes('-A') || argv.includes('-w');
     const cmdline = `${envPrefix} ${shq(session.notifySend)} ${argv.map(shq).join(' ')}`;
 
     let file: string;
@@ -280,6 +366,10 @@ export class Notifier {
       env = { ...process.env };
     }
 
+    // 等待模式下超时上限完全不同：默认 24h（"必须手动关闭"意味着可能过夜没人管），
+    // 而不是 5s —— 后者会在用户还没看到时就把通知连同子进程一起收掉。
+    const timeoutMs = waitTimeoutMs ?? (wantsStdout ? 24 * 3600_000 : SEND_TIMEOUT_MS);
+
     return new Promise<NotifyResult>((resolve) => {
       let settled = false;
       const finish = (r: NotifyResult) => {
@@ -290,13 +380,20 @@ export class Notifier {
       };
       let child;
       try {
-        child = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
+        child = spawn(file, args, {
+          stdio: ['ignore', wantsStdout ? 'pipe' : 'ignore', 'pipe'],
+          env,
+        });
       } catch (err) {
         return finish({ ok: false, reason: `无法执行 notify-send: ${(err as Error).message}` });
       }
       let stderr = '';
+      let stdout = '';
       child.stderr?.on('data', (chunk: Buffer) => {
         stderr += chunk.toString('utf-8');
+      });
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf-8');
       });
       const timer = setTimeout(() => {
         try {
@@ -304,15 +401,28 @@ export class Notifier {
         } catch {
           /* 已退出 */
         }
-        finish({ ok: false, reason: `notify-send 超时（${SEND_TIMEOUT_MS}ms）未返回` });
-      }, SEND_TIMEOUT_MS);
+        // 等待模式超时 ≠ 失败: 通知确实发出去过, 只是没人关它。
+        // 如实记成 ok + timeout, 这样事件流里"从来没提醒过"与"提醒了但没人理"能区分开。
+        if (wantsStdout) return finish({ ok: true, closed: 'timeout' });
+        finish({ ok: false, reason: `notify-send 超时（${timeoutMs}ms）未返回` });
+      }, timeoutMs);
       child.on('error', (err) => {
         clearTimeout(timer);
         finish({ ok: false, reason: `无法执行 notify-send: ${err.message}` });
       });
       child.on('close', (code) => {
         clearTimeout(timer);
-        if (code === 0) return finish({ ok: true });
+        if (code === 0) {
+          const action = stdout.trim().split('\n').filter(Boolean).pop();
+          // `-w` 下: 有 action 输出 = 用户点了按钮; 无输出 = 通知被关掉(或超时前消失)
+          return finish(
+            action
+              ? { ok: true, selectedAction: action, closed: 'action' }
+              : wantsStdout
+                ? { ok: true, closed: 'closed' }
+                : { ok: true },
+          );
+        }
         const msg = stderr.trim().split('\n').slice(-2).join(' | ');
         finish({ ok: false, reason: `notify-send 退出码 ${code}${msg ? `: ${msg}` : ''}` });
       });

@@ -19,8 +19,16 @@ import { createGroupRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
 import { createProxyRouter } from './routes/proxy.js';
 import { createIconRouter } from './routes/icons.js';
+import { createAuthRouter } from './routes/auth.js';
+import { createCredentialRouter } from './routes/credentials.js';
+import { createReminderRouter } from './routes/reminders.js';
 import { openBrowser } from './processUtils.js';
 import { detectHostContext } from './launcher.js';
+import { Auth } from './auth.js';
+import { createGuard } from './guard.js';
+import { CredentialStore } from './credentials.js';
+import { SessionBroker } from './broker.js';
+import { ReminderEngine } from './reminders.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +47,22 @@ const registry = new Registry(DATA_DIR);
 const runtime = new RuntimeStore(DATA_DIR);
 const groups = new GroupStore(DATA_DIR);
 const health = new HealthMonitor();
+
+// ---- 本地统一认证中心 (用户 2026-10-05) ----
+// 装配顺序: auth → guard(门禁) → credentials/broker(代填) → 各业务路由。
+// 门禁必须挂在**业务路由之前**, 否则先注册的路由就已经可被未授权访问了。
+//
+// `HX_WEBX_AUTH=off` 是排障开关: 关掉后门禁放行一切, 启动时会显著告警。
+// 它存在的理由是"把用户锁在门外时得有退路" —— 但默认必须是开。
+const AUTH_ENABLED = (process.env.HX_WEBX_AUTH ?? 'on') !== 'off';
+const HOST_TOKEN_PATH =
+  process.env.HX_WEBX_HOST_TOKEN_PATH ??
+  // 容器与宿主共享 pid 命名空间, 所以 /proc/1/root 就是宿主根。
+  // 放到宿主的 .secrets/ 下, 宿主脚本直接可读 (见 auth.ts 的 writeHostToken)。
+  `/proc/1/root${process.env.HX_WEBX_HOST_HOME ?? '/home/hx'}/.hxwebx/agent-token`;
+const auth = new Auth({ dataDir: DATA_DIR, hostTokenPath: HOST_TOKEN_PATH });
+const credentials = new CredentialStore(DATA_DIR);
+const broker = new SessionBroker();
 // 运维三件套的装配顺序是有讲究的（依赖必须单向）：
 //   events/notifier → control → watchdog → setHooks(control)
 // watchdog 需要 control（去重启服务），control 需要 watchdog 的埋点 —— 用 setHooks 打破这个环，
@@ -52,6 +76,11 @@ control.setHooks(watchdog);
 // 所以"进程语义只有一处"这条保证没有因为拆分而被打破。
 const groupControl = new GroupControl(registry, groups, control);
 const icons = new IconCache();
+
+// 定时提醒 (用户 2026-10-05: 隔 N 分钟提醒喝水; 必须手动关闭; 可配声/图/文)。
+// 装配位置必须在 notifier / control / events 之后 —— 它是它们的**调用方**:
+// 通知通道复用 notifier(桌面会话探测/限流/去重都在里面), 不另建一套。
+const reminders = new ReminderEngine({ dataDir: DATA_DIR, notifier, host: control.host, events });
 
 // 服务组自启动编排：服务端被系统/容器拉起来之后，把标了 autostart 的组也带起来。
 // 它**不负责**让服务端自己开机自启（那是 compose restart policy / systemd 的事，
@@ -71,6 +100,14 @@ app.use(morgan('dev'));
 // FastAPI 后端会 422, 所以那只是权宜之计, 正解是把挂载范围收窄到这里。
 app.use('/api', express.json({ limit: '256kb' }));
 
+// ---- 认证端点 (必须早于门禁: 否则没人能登录) ----
+app.use('/api/auth', createAuthRouter(auth, events));
+
+// ---- 门禁 ----
+// 默认拒绝: /api 与 /proxy 下的**一切**都要凭据, 只有 /api/auth/* 例外。
+// 选白名单而非黑名单的理由见 guard.ts 文件头 —— 黑名单会随新增路由静默失效。
+app.use(createGuard({ auth, enabled: AUTH_ENABLED }));
+
 // ---- API ----
 app.use(
   '/api',
@@ -87,8 +124,14 @@ app.use('/api', createGroupRouter({ groups, registry, health, groupControl, auto
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
 app.use('/api', createOpsRouter({ events, watchdog, notifier, registry }));
 
-// ---- 前端代理 ----
-app.use('/proxy', createProxyRouter(registry, health));
+// ---- 统一认证的配置面: 各服务的代填凭据 (永不回显明文, 见其文件头) ----
+app.use('/api/credentials', createCredentialRouter(credentials, registry, broker));
+
+// ---- 定时提醒 (用户 2026-10-05: 隔 N 分钟提醒喝水; 必须手动关闭; 可配声/图/文) ----
+app.use('/api/reminders', createReminderRouter(reminders));
+
+// ---- 前端代理 (同时兑现"登录一次, 处处免登"的代填, 见 proxy.ts 文件头) ----
+app.use('/proxy', createProxyRouter({ registry, health, credentials, broker, agentToken: auth.agentToken }));
 
 // ---- 图标：面板自己的 favicon + 每个服务的图标（挂在静态资源之前）----
 app.use('/', createIconRouter(registry, icons, { panelFavicon: PANEL_FAVICON }));
@@ -212,6 +255,26 @@ app.listen(PORT, () => {
   console.log(`  启动通道:  ${control.host.mode} — ${control.host.detail}`);
   if (!KILL_ENABLED) console.log('  注意: 启动/停止与 kill 共用 KILL_ENABLED, 当前一并禁用');
   console.log(`  自启动:    ${autostart.mode} — ${autostart.detail}`);
+  // ---- 认证状态 (用户 2026-10-05) ----
+  if (AUTH_ENABLED) {
+    console.log(`  认证:      已启用 — 用户 ${auth.username}, 会话 ${Math.round(auth.sessionTtlMs / 86400000)}d`);
+    console.log(`  代填凭据:  ${credentials.size} 个服务已接统一认证 (缺口见面板「凭据」)`);
+    if (auth.initialPassword) {
+      // 这是用户唯一能拿到初始口令的地方 (auth.json 只存哈希)。务必显眼。
+      console.log('  ┌─────────────────────────────────────────────────────────┐');
+      console.log('  │ 首次启动: 已生成初始口令 (auth.json 只存哈希, 不可找回) │');
+      console.log(`  │   用户: ${auth.username.padEnd(48)}│`);
+      console.log(`  │   口令: ${auth.initialPassword.padEnd(48)}│`);
+      console.log('  │ 也可在 data/INITIAL-PASSWORD.txt 读到 (读后请删除)      │');
+      console.log('  └─────────────────────────────────────────────────────────┘');
+    }
+    console.log(`  脚本凭据:  ${HOST_TOKEN_PATH} (宿主机上, 0600)`);
+  } else {
+    console.log('  ******************************************************');
+    console.log('  * 认证已关闭 (HX_WEBX_AUTH=off) —— 任何能访问本端口   *');
+    console.log('  * 的人都能启停宿主进程。仅限排障, 用完立刻改回 on。  *');
+    console.log('  ******************************************************');
+  }
   console.log('──────────────────────────────────────────────');
   // 看护在 listen 之后起：面板先能用，再谈自愈
   const wd = watchdog.start();
@@ -223,6 +286,11 @@ app.listen(PORT, () => {
   );
   // 自启在 listen 之后才开始（见 scheduleAutostart 的说明）
   scheduleAutostart();
+  // 提醒调度器：10s 一扫，把到期的提醒发出去。
+  // 起在 listen 之后 —— 与看护同理，面板先能用再看"后台在忙什么"。
+  reminders.start();
+  const remCount = reminders.list().length;
+  if (remCount > 0) console.log(`  定时提醒:  ${remCount} 条已启用调度`);
   if (OPEN_BROWSER) {
     openBrowser(`http://localhost:${PORT}`).catch(() => undefined);
   }
