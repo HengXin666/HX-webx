@@ -10,13 +10,28 @@
  * 重启对账（reconcile）：进程是外部的 OS 资源，服务端重启后 PID 可能已经没了，
  * 也可能被系统回收给了别的进程。这里只按「PID 还活着吗」判定，活不了就回落
  * 到 stopped / failed —— 宁可显示"不知道"，也不假装服务还在跑。
+ *
+ * ★ 2026-10-04：`ManagedRun` 新增可选的 `respawn`（看护状态）。
+ * 旧记录读出来时它不存在 —— 那不代表"看护被关"，而代表"这条记录早于看护功能"，
+ * 所以判定侧用 `adoptedRespawn()` 把这类记录**直接纳入看护**（见 supervisor.ts），
+ * 而不是当成"用户没开"。
+ * 服务端重启仍会清掉连崩计数（内存态的派生状态）：跨重启记住计数要另存一份状态文件，
+ * 而那正是本仓已经踩过的"同一事实两处落盘"（曾经发生在 autostart.json 上）。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isProcessAlive } from './processUtils.js';
 import type { ManagedRun, RunState } from './types.js';
 
-/** 运行态版本：结构变了就 +1，旧文件会被直接丢弃重建 */
+/**
+ * 运行态版本：**结构不兼容**时才 +1，旧文件会被直接丢弃重建。
+ *
+ * v2 (2026-10-04 看护) **刻意没有升版本**：新增的 `respawn` 是可选字段，
+ * 旧文件按新代码读出来完全成立（就是"还没有看护状态"），而升版本的代价是
+ * **整份丢弃**现有托管记录 —— 用户当前在面板上能停的那些进程会立刻失去可停能力。
+ * 版本号存在的意义是挡住"字段半新半旧的幽灵状态"，加一个可选字段产生不了那种状态。
+ * 决策见 .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md
+ */
 export const RUNTIME_VERSION = 1;
 
 interface FileShape {
@@ -107,10 +122,14 @@ export class RuntimeStore {
       if (run.pid === null) continue;
       if (run.pid === selfPid) continue;
       if (isProcessAlive(run.pid)) continue;
+      const now = Date.now();
       const next: ManagedRun = {
         ...run,
         state: run.stopRequested ? 'stopped' : 'failed',
-        exitAt: Date.now(),
+        exitAt: now,
+        // 打上"这是启动对账发现的、不是看护亲眼看它崩的"标记（见 ManagedRun.bootRecoveredAt）。
+        // 没有它，一次容器重建就会被记成一轮服务崩溃，三次重建足以让好服务被熔断停用。
+        ...(run.stopRequested ? {} : { bootRecoveredAt: now }),
       };
       this.runs.set(name, next);
       changed.push(name);

@@ -3,18 +3,37 @@ import { homedir } from 'node:os';
 // 起别名: 本文件里 `path` 已被用作服务的"根路径前缀"变量, 不能占用该名字
 import { resolve as resolvePath } from 'node:path';
 import { Registry } from '../registry.js';
+import { GroupStore } from '../groups.js';
 import { HealthMonitor } from '../health.js';
 import { ServiceControl, ServiceError } from '../serviceControl.js';
-import { findProcessOnPort, killProcess } from '../processUtils.js';
+import { findProcessOnPort } from '../processUtils.js';
+import type { Autostart } from '../autostart.js';
 import type {
   ApiResponse,
-  KillResult,
   PortQueryResult,
   ProcessInfo,
   RegisterRequest,
   RegisteredService,
   ServiceView,
 } from '../types.js';
+
+/**
+ * 基建服务的默认名单（★ 2026-10-05）。
+ *
+ * 为什么是硬编码名单而不是让人每次都记得传 `critical: true`：
+ * 这个标记的**价值恰恰在没人想起它的时候** —— 服务是被看护自动拉起的，
+ * 那一刻没有人在场去补一个字段。漏标一次，它就会在某个下午被自动停用然后躺平
+ * （实测 hx-pxy 因此躺了一下午）。名单里的都是"别的业务挂在它上面"的基建，
+ * 它们不在的时候依赖方不是降级，是彻底不可用。
+ *
+ * 仍然允许显式 `critical: false` 覆盖 —— 名单是默认值而非强制，
+ * 用户想让某个服务走普通策略时不必改代码。
+ */
+const CRITICAL_SERVICES = new Set(['hx-pxy', 'hxcp', 'hx-browser']);
+
+function isCriticalDefault(name: string): boolean {
+  return CRITICAL_SERVICES.has(name);
+}
 
 function ok<T>(res: Response, data: T): void {
   const body: ApiResponse<T> = { ok: true, data };
@@ -35,20 +54,30 @@ function failFromError(res: Response, err: unknown): void {
 export interface ApiOptions {
   killEnabled: boolean;
   dataDir: string;
+  /** 服务端进程启动时刻，与 autostart 的宽限期同源 */
+  bootedAt: number;
 }
 
 export function createApiRouter(
   registry: Registry,
   health: HealthMonitor,
   control: ServiceControl,
+  groups: GroupStore,
+  autostart: Autostart,
   opts: ApiOptions,
 ): Router {
   const router = Router();
 
-  /** 组装一个服务的完整视图（运行态 + 健康检查） */
+  /**
+   * 组装一个服务的完整视图（运行态 + 健康检查）。
+   *
+   * `groups` 是**派生**出来的（服务出现在哪些组里），不是注册项字段：
+   * 注册项不该知道组的存在，否则删组/改组就要回写每个服务。
+   */
   const viewOf = (s: RegisteredService, online: boolean): ServiceView => ({
     ...s,
     ...health.get(s.name),
+    groups: groups.groupsOf(s.name).map((g) => g.name),
     run: control.buildRunView(s, online),
   });
 
@@ -118,6 +147,9 @@ export function createApiRouter(
       // ★ 用户 2026-09-14: 卡片上要显示服务自己的图标。
       //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
       icon: body.icon?.trim() || undefined,
+      // ★ 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
+      //   不传时按注册名自动识别（见 isCriticalDefault），显式传则以其为准。
+      critical: body.critical === true ? true : body.critical === false ? false : isCriticalDefault(name),
       source,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -137,9 +169,13 @@ export function createApiRouter(
     if (!existed) return fail(res, 404, `服务不存在: ${name}`);
     // 进程已死的托管记录一并清掉；还活着的保留，用户仍能从面板停掉它
     const { orphanRunning } = control.onUnregistered(name);
+    // 同时把它从所有服务组里摘掉（**不删组**，只摘成员）：
+    // 否则组视图里会永远挂着一个 missing 成员，自启每轮都白跑一次。
+    const touchedGroups = groups.removeMemberEverywhere(name);
     ok(res, {
       removed: true,
       orphanRunning,
+      removedFromGroups: touchedGroups,
       hint: orphanRunning
         ? '注册项已移除，但进程仍在运行；托管记录已保留，重新注册同名服务即可继续「停止」'
         : undefined,
@@ -200,40 +236,21 @@ export function createApiRouter(
     if (!s) return fail(res, 404, `服务不存在: ${name}`);
 
     const signal = req.body?.signal === 'SIGKILL' ? 'SIGKILL' : 'SIGTERM';
-    const procs = await findProcessOnPort(s.port);
-    if (procs.length === 0) {
-      return fail(res, 404, `未找到占用端口 ${s.port} 的进程（服务可能已停止）`);
-    }
-
-    const results: KillResult[] = [];
-    for (const p of procs) {
-      try {
-        killProcess(p.pid, signal);
-        results.push({
-          name,
-          pid: p.pid,
-          command: p.command,
-          signal,
-          ok: true,
-          message: `已发送 ${signal} 至进程 ${p.pid}`,
-        });
-      } catch (err) {
-        results.push({
-          name,
-          pid: p.pid,
-          command: p.command,
-          signal,
-          ok: false,
-          message: (err as Error).message,
-        });
-      }
+    // 整段「按端口杀 + 同步托管记录 + 埋点」都在业务层（见 ServiceControl.killByPort）。
+    // 路由层只留**注册表语义**：SIGKILL 之后连注册项一起摘掉（顺带从服务组里除名）。
+    const killed = await control.killByPort(s, signal);
+    // 端口上没进程也要如实报 404，但**托管记录已经在业务层放开了** ——
+    // 否则"服务早死了、注册项还声称在跑"的状态会永远卡住下一次启动。
+    if (!killed.ok) {
+      return fail(res, 404, killed.message ?? `未找到占用端口 ${s.port} 的进程`);
     }
 
     if (signal === 'SIGKILL') {
-      // 强制杀死后，从注册表移除（服务已不复存在）
+      const touchedGroups = groups.removeMemberEverywhere(name);
       registry.unregister(name);
+      return ok(res, { ...killed, removedFromGroups: touchedGroups, unregistered: true });
     }
-    ok(res, { name, signal, results });
+    ok(res, { ...killed, unregistered: false });
   });
 
   /** 查询端口占用情况（供 AI 注册前避让，或排查冲突） */
@@ -260,9 +277,10 @@ export function createApiRouter(
     const services = registry.list();
     const host = control.host;
     ok(res, {
-      version: '0.2.0',
+      version: '0.4.0',
       name: 'HX-Webx Registry',
       serviceCount: services.length,
+      groupCount: groups.list().length,
       killEnabled: opts.killEnabled,
       // 启动/停止与 kill 共用同一个开关（见 docs/DECISIONS.md）
       launchEnabled: opts.killEnabled,
@@ -278,6 +296,10 @@ export function createApiRouter(
       startedAt: processStartTime,
       proxyPrefix: '/proxy',
       apiPrefix: '/api',
+      pid: process.pid,
+      bootedAt: opts.bootedAt,
+      autostartMode: autostart.mode,
+      autostartDetail: autostart.detail,
     });
   });
 

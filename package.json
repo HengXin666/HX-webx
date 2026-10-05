@@ -1,6 +1,6 @@
 {
   "name": "hx-webx",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "private": true,
   "description": "HX-Webx —— 本地服务发现与注册中心：AI / 服务端可自助注册端口，浏览器端一键浏览、代理访问、优雅终止或强制杀死",
   "type": "module",

@@ -18,10 +18,43 @@ export interface RegisteredService {
   createdAt: number;
   updatedAt: number;
   ttlMs: number;
+  /** 基建级服务：连崩也不自动停用看护，改为无限退避重试（★ 2026-10-05） */
+  critical?: boolean;
 }
 
 /** 托管运行状态 */
 export type RunState = 'running' | 'stopped' | 'failed';
+
+/**
+ * 崩溃看护状态（与 server/src/types.ts 的 RespawnState 对齐）。
+ *
+ * 面板上要用到的三件事：**开没开**（enabled）、**救过几次**（autoRestarts）、
+ * **现在是不是被熔断/停用**（circuitOpenUntil / disabledAt）。
+ * 看护的判定全在服务端，这里只渲染 —— 前端不复制任何阈值。
+ */
+export interface RespawnState {
+  enabled: boolean;
+  autoRestarts: number;
+  lastRestartAt?: number;
+  nextDelayMs: number;
+  circuitOpenUntil?: number;
+  circuitOpenCount: number;
+  firstCircuitOpenAt?: number;
+  crashTimes: number[];
+  /**
+   * 看护是否**亲眼见过这个服务处于 running**（自本次托管记录建立以来）。
+   *
+   * ★ 面板必须读它：`false` 意味着这条 failed 是**历史**（服务端重建留下的死记录），
+   * 看护不会追认重启 —— 运维页显示"已纳入看护"，而实际上永远不会有人拉起它。
+   * 这是最容易把"没人管"误读成"有人管"的一类，总览页据此把它列进待办。
+   */
+  seenRunning?: boolean;
+  lastHandledExitAt?: number;
+  nextAttemptAt?: number;
+  disabledAt?: number;
+  disabledReason?: string;
+  note?: string;
+}
 
 /** 运行态视图（面板展示用） */
 export interface RunView {
@@ -43,6 +76,8 @@ export interface RunView {
   note?: string;
   /** 日志末尾若干行（卡片直接显示，避免再发一次请求） */
   recentLog: string;
+  /** 崩溃看护状态（仅面板托管过的服务有；未托管时 undefined） */
+  respawn?: RespawnState;
 }
 
 export interface ServiceRuntime {
@@ -53,7 +88,8 @@ export interface ServiceRuntime {
   run: RunView;
 }
 
-export type ServiceView = RegisteredService & ServiceRuntime;
+/** 服务出现在哪些服务组里（派生字段，由服务端现算） */
+export type ServiceView = RegisteredService & ServiceRuntime & { groups: string[] };
 
 export interface ApiResponse<T> {
   ok: boolean;
@@ -98,6 +134,8 @@ export interface RegisterRequest {
   icon?: string;
   source?: 'ai' | 'manual' | 'cli';
   ttlMs?: number;
+  /** 基建级服务（不传时服务端按注册名自动识别） */
+  critical?: boolean;
 }
 
 /** 启动结果（POST /api/services/:name/start） */
@@ -136,6 +174,8 @@ export interface ServerInfo {
   version: string;
   name: string;
   serviceCount: number;
+  /** 已配置的服务组数量 */
+  groupCount: number;
   killEnabled: boolean;
   /** 面板启动/停止是否可用（与 killEnabled 同一个开关） */
   launchEnabled: boolean;
@@ -152,4 +192,175 @@ export interface ServerInfo {
   startedAt: number;
   proxyPrefix: string;
   apiPrefix: string;
+  /** 服务端自己的 pid */
+  pid: number;
+  /** 面板自身启动时刻（自启宽限期基准） */
+  bootedAt: number;
+  /** 自启动实现方式 */
+  autostartMode: AutostartMode;
+  autostartDetail: string;
+}
+
+/** 自启动实现方式（与 server/src/types.ts 对齐） */
+export type AutostartMode = 'container-restart-policy' | 'none';
+
+/** 服务组（一组要一起起停的服务） */
+export interface ServiceGroup {
+  name: string;
+  title?: string;
+  description?: string;
+  order: number;
+  /** 成员注册名，顺序 = 启动顺序 */
+  members: string[];
+  /** 是否在服务端启动时自动拉起 */
+  autostart: boolean;
+  source: 'ai' | 'manual' | 'cli';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GroupMemberView {
+  name: string;
+  missing: boolean;
+  online: boolean;
+  runState: RunView['state'] | 'unknown';
+  canStart: boolean;
+  canStop: boolean;
+  reason?: string;
+  port?: number;
+  workdir?: string;
+  startCommand?: string;
+  respawn?: RespawnState;
+}
+
+export interface ServiceGroupView extends ServiceGroup {
+  membersView: GroupMemberView[];
+  total: number;
+  onlineCount: number;
+  runningCount: number;
+  empty: boolean;
+  healthy: boolean;
+  canStartAll: boolean;
+  canStopAll: boolean;
+}
+
+export interface GroupRequest {
+  name: string;
+  title?: string;
+  description?: string;
+  order?: number;
+  members: string[];
+  autostart?: boolean;
+  source?: 'ai' | 'manual' | 'cli';
+}
+
+export interface GroupActionItem {
+  name: string;
+  ok: boolean;
+  action: 'started' | 'stopped' | 'skipped' | 'failed';
+  message: string;
+  online?: boolean;
+  readyMs?: number | null;
+}
+
+export interface GroupActionResult {
+  name: string;
+  ok: boolean;
+  items: GroupActionItem[];
+  summary: string;
+}
+
+export interface AutostartRunResult {
+  at: number;
+  trigger: 'boot' | 'manual';
+  mode: AutostartMode;
+  items: GroupActionResult[];
+  skippedGroups: string[];
+  deferred: boolean;
+  note?: string;
+}
+
+export interface AutostartStatus {
+  mode: AutostartMode;
+  detail: string;
+  enabled: boolean;
+  last: AutostartRunResult | null;
+  groups: { name: string; title?: string; autostart: boolean; members: string[] }[];
+}
+
+/* ─────────────────── 运维（事件流 / 崩溃看护 / 通知通道） ─────────────────── */
+
+export type OpsEventLevel = 'info' | 'warn' | 'error';
+
+/** 事件类型（与 server/src/events.ts 的 OpsEventType 对齐，直接用字符串） */
+export type OpsEventType =
+  | 'server.boot'
+  | 'service.started'
+  | 'service.start_failed'
+  | 'service.stopped'
+  | 'service.restarting'
+  | 'service.circuit_open'
+  | 'service.circuit_reset'
+  | 'service.auto_disabled'
+  | 'watchdog.started'
+  | 'watchdog.stopped'
+  | 'watchdog.enabled'
+  | 'watchdog.disabled'
+  | 'watchdog.error'
+  | 'notify.sent'
+  | 'notify.skipped'
+  | 'notify.unavailable'
+  | 'notify.failed'
+  | 'autostart.run';
+
+export interface OpsEvent {
+  id: number;
+  /** 服务端盖的时间戳 —— 事件流的核心价值（日志里没有它） */
+  at: number;
+  level: OpsEventLevel;
+  type: OpsEventType;
+  service?: string;
+  group?: string;
+  message: string;
+  detail?: Record<string, string | number | boolean | null>;
+}
+
+export interface OpsEventsResponse {
+  events: OpsEvent[];
+  days: string[];
+  buffered: number;
+  bytes: number;
+}
+
+/** 看护总览的一行（与 server/src/supervisor.ts 的 OpsWatchdogItem 对齐） */
+export interface OpsWatchdogItem {
+  name: string;
+  managed: boolean;
+  configurable: boolean;
+  enabled: boolean;
+  autoRestarts: number;
+  lastRestartAt: number | null;
+  circuitOpenUntil: number | null;
+  circuitOpenCount: number;
+  crashCountInWindow: number;
+  disabledAt: number | null;
+  disabledReason?: string;
+  note?: string;
+}
+
+export interface OpsWatchdogStats {
+  watched: number;
+  armed: number;
+  restarting: number;
+  circuitOpen: number;
+  disabled: number;
+  totalAutoRestarts: number;
+}
+
+export interface OpsWatchdogResponse {
+  enabled: boolean;
+  intervalMs: number;
+  stats: OpsWatchdogStats;
+  notify: { available: boolean; reason?: string; source?: string };
+  items: OpsWatchdogItem[];
 }

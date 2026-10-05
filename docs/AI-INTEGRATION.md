@@ -30,7 +30,11 @@
 3. 临时服务的端口若不确定（如 `0.0.0.0:0` 随机端口），**先起服务再注册实际端口**；
 4. 服务结束时调用 `DELETE` 注销（优雅），或让用户/你 `kill`（彻底杀进程）；
 5. **需要反复启动的服务，注册时务必带上 `workdir` + `startCommand`** ——
-   这样用户可以在面板上直接「启动 / 停止 / 看日志」，你也不必每次重新起一遍（见 §2.6）。
+   这样用户可以在面板上直接「启动 / 停止 / 看日志」，你也不必每次重新起一遍（见 §2.5）。
+6. **一个项目的前端 + 后端要一起起停时，建一个服务组**（见 §2.10）——
+   `POST /api/groups` 把两个注册名放进 `members`（**顺序就是启动顺序**），
+   之后 `POST /api/groups/<组名>/start|stop` 一键整组，不要再逐个调 `/start`。
+   想让它在面板重启后自动起来，注册组时带 `"autostart": true`。
 
 ---
 
@@ -70,6 +74,7 @@ GET /api/services
       "createdAt": 1725000000000,
       "updatedAt": 1725000000000,
       "ttlMs": 0,
+      "groups": ["jungle"],
       "online": true,
       "lastCheckedAt": 1725000003000,
       "failCount": 0
@@ -92,6 +97,7 @@ GET /api/services
 | `source` | `ai` / `manual` / `cli` | 注册来源 |
 | `createdAt` / `updatedAt` | number | 时间戳（epoch ms） |
 | `ttlMs` | number | 存活期限；`0` = 长期，>0 则到期自动下线 |
+| `groups` | string[] | 该服务属于哪些服务组（**派生**字段，见 §2.10） |
 | `online` | boolean | 当前是否在线（健康检查） |
 | `failCount` | number | 连续健康检查失败次数 |
 
@@ -279,6 +285,153 @@ Content-Type: application/json
 唯一要注意的是**别写错端口归属**：注册的 `port` 必须是浏览器能打开的那个 HTTP 端口
 （前端 dev server 的端口），不是后端 API 端口。
 
+### 2.10 服务组：一键整组启停 + 自启动（★ 2026-09-15 新增）
+
+把一个项目的多个服务编成一组（典型：前端 dev server + 后端 API）。**组成员顺序 = 启动顺序**，
+停止时按反序执行。
+
+**建组 / 改组**（同名重复 POST = 更新，与 `/api/services` 同一套语义）
+
+```
+POST /api/groups
+Content-Type: application/json
+
+{
+  "name": "jungle",
+  "title": "Jungle 控制台",
+  "description": "前端 + 后端",
+  "members": ["jungle-api", "jungle-web"],
+  "autostart": true
+}
+```
+
+- `members` 里的每个名字**必须已经注册**，否则 400 并列出没注册的那些 —— 写错名字当场就知道。
+- `autostart: true` 表示「服务端（容器）被系统拉起后，把这一组也一并带起来」。
+- 组名规范与注册名相同（`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`，统一转小写）。
+- **只改自启开关也要重发整组**（没有单独的 PATCH 接口）：先 `GET /api/groups` 拿到该组，
+  改动 `autostart` 后整份 POST 回去。成员数组是有序的，服务端不提供"局部更新"是为了
+  避免多出一条"哪些字段可局部改"的规则 —— 组永远只有一种写法。
+
+**一键启动 / 关闭**
+
+```
+POST /api/groups/:name/start     // 按 members 顺序串行, 每个都等端口就绪(8s 宽限)再起下一个
+POST /api/groups/:name/stop      // 按反序停止
+```
+
+```json
+{
+  "ok": true,
+  "data": {
+    "name": "jungle",
+    "ok": true,
+    "summary": "jungle: 启动 2 个",
+    "items": [
+      { "name": "jungle-api", "ok": true, "action": "started", "message": "已启动 (PID 20990, 412ms 就绪)", "online": true, "readyMs": 412 },
+      { "name": "jungle-web", "ok": true, "action": "started", "message": "已启动 (PID 20997, 903ms 就绪)", "online": true, "readyMs": 903 }
+    ]
+  }
+}
+```
+
+单条 `action` 的取值与含义（**`skipped` 不是失败**，别一律当成 error）：
+
+| action | 含义 | `ok` |
+| --- | --- | --- |
+| `started` / `stopped` | 真的执行了 | true |
+| `skipped` | 无需动作：已在运行 / 端口被别人占着 / 不是面板启动的（停止时） | true |
+| `failed` | 真的失败了，`message` 是原因 | false |
+
+- **失败与跳过都不中断后续成员**：一组里挂掉一个时，读 `items` 看其余几个的结果，
+  不要因为第一条 `ok:false` 就认为整组没动过。
+- **端口被占用的成员分两种**：健康检查**通过**说明服务其实已经在跑（常见于你自己在终端起的），
+  记 `skipped`；健康检查**不通**才是真的起不来，记 `failed`。判据都写在 `message` 里。
+- **组不记运行态**：`GET /api/groups` 里的 `runningCount` / `onlineCount` / `healthy`
+  都是从成员的实时状态现算的，不会滞后。
+
+**组成员被注销了怎么办**：组不会报错，那个成员在视图里标成 `missing`
+（`membersView[].missing=true`），自启编排会跳过它。`DELETE /api/services/:name`
+也会自动把它从所有组里摘掉（但不删组）。
+
+**删除组**：`DELETE /api/groups/:name` —— 只删编排，**不会动任何进程**。
+
+### 2.11 自启动：它到底保证什么（★ 2026-09-15 新增）
+
+```
+GET  /api/autostart        // 状态：实现方式 / 开关 / 会自启的组 / 上次编排逐条结果
+POST /api/autostart/run    // 手动跑一轮（验证配置用，不改任何配置）
+```
+
+**先说清楚它不保证什么，免得把「面板能启动服务」当成「面板会开机自启」：**
+
+| 层 | 谁负责 | 保证 |
+| --- | --- | --- |
+| ① HX-Webx 自己开机起来 | **Docker**（宿主的部署） | compose 的 `restart: unless-stopped` + Docker 服务开机自启 |
+| ② 服务组跟着起来 | HX-Webx 服务端 | 服务端启动后按组拉起，结果落盘并在面板「自启」里可见 |
+
+①不归本项目管，但**缺了它 ② 永远不会发生**。`GET /api/info` 的 `autostartMode` 如实说明当前环境：
+
+| `autostartMode` | 含义 |
+| --- | --- |
+| `container-restart-policy` | 容器形态：restart policy 拉起服务端后，由服务端编排服务组 |
+| `none` | 服务端在宿主直跑，没有可用的拉起机制（需要自己交给 systemd 之类） |
+
+②的行为细节（都是刻意如此，别当成 bug）：
+
+- **boot 触发有 12 秒宽限期**：Docker 往往比宿主自己的 systemd/桌面自启先就绪，
+  抢跑会撞端口。宽限期内不发车，等不到就延后重试。
+- **只拉「没人跑的」**：成员端口上已经有进程（比如你自己在终端起的）时记成 `skipped`，
+  不去抢端口也不报错。
+- **默认不把 HX-Webx 自己当成可自启的服务**（它是容器，由 restart policy 负责）。
+- **编排不挡面板可用**：服务端先 `listen`，自启在后台推进，结果写进
+  `<数据目录>/autostart.json`。
+
+**什么时候调 `/api/autostart/run`**：用户问「自启到底配好了没」时，跑一轮比让他重启容器快得多；
+返回体的 `items` 结构与 §2.10 的组启动完全一致。
+
+### 2.12 运维：事件流 / 崩溃看护 / 桌面通知（★ 2026-10-04 新增）
+
+```
+GET  /api/ops/events?limit=200&level=error&service=<name>&day=YYYY-MM-DD
+GET  /api/ops/watchdog                      // 看护总览 + 汇总 + 通知通道体检
+POST /api/ops/watchdog/<name>  {enabled}    // 开关某个服务的崩溃看护
+POST /api/ops/watchdog/tick                 // 立即巡检一轮（不等下一个周期）
+POST /api/ops/notify/test                   // 发一条测试通知（真实 DBus 调用）
+```
+
+**崩溃看护的判据（写死在服务端，不是可配项）**：
+
+| 判据 | 值 | 行为 |
+| --- | --- | --- |
+| 巡检周期 | 5s | 纯本地判定（PID 存活），不依赖健康检查，几十个服务也不会顶穿周期 |
+| 崩溃窗口 | 60s | 窗口内的退出算作同一场事故 |
+| 熔断阈值 | 3 次 | 第 3 次触发熔断：暂停自动重启 30s |
+| 退避阶梯 | 0 / 2s | 窗口内第 1、2 次崩溃的自动重启延迟 |
+| 自动停用 | 60s 内 2 次熔断 | 停用看护并落盘 `service.auto_disabled` 警告 |
+
+**边界（AI 必须知道的，否则会误判行为）**：
+
+- **只接管面板启动过的服务**。只在终端起、然后注册进来的服务，崩了不会被自动拉起 ——
+  与「停止只停面板托管的进程组」是同一条边界。
+- **用户「停止」过的服务永不回拉**。`stopRequested` 直接放行看护判定，停就是停。
+- **手动启动会清零崩溃计数**。用户按了「启动」就是在说"再试一次"，
+  留着旧账会让第一次崩溃就直接熔断。
+- **守护化的服务（命令 fork 后自身退出）不进看护**：它没有可查的 PID，
+  "端口不通"分不清是死了还是没起完。
+
+**事件流是什么、不是什么**：它记的是**编排层动作**（启动 / 停止 / 崩溃重启 / 熔断 /
+看护停用 / 通知结果 / 自启编排），每条都带服务端时间戳，落盘
+`<数据目录>/ops/events-YYYY-MM-DD.jsonl`（一行一条 JSON）。**服务自己的 stdout 不在这里** ——
+那在 `GET /api/services/<name>/logs`。两者刻意不互相复制：崩溃那一刻的日志常常没有时间戳，
+只有事件流能回答「它是什么时候没的」。
+
+`day=YYYY-MM-DD` 时从**磁盘**读那一天（服务端重启前的历史也在）；不传则读内存里最近 500 条。
+
+**桌面通知**：走宿主桌面会话（DBus），不是浏览器 `Notification` ——
+服务半夜崩掉时没人开着面板，浏览器的通知发不出去。通道是否可用由
+`GET /api/ops/watchdog` 的 `notify` 字段如实报告；**发不出去不会中断自愈**，
+失败原因会写进事件流（`notify.failed` / `notify.unavailable`）。
+
 ### 2.9 服务端信息
 
 ```
@@ -368,6 +521,32 @@ curl -s "$BASE/api/services/my-blog/logs?tail=100"
 # 10. 面板停止（只停面板启的进程组；保留注册）
 curl -s -X POST "$BASE/api/services/my-blog/stop" \
   -H 'Content-Type: application/json' -d '{"signal":"SIGTERM"}'
+
+# 11. 建服务组（顺序 = 启动顺序；成员必须已注册；autostart 决定开机是否一起起）
+curl -s -X POST "$BASE/api/groups" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"myproj","title":"我的项目","members":["my-blog-api","my-blog"],"autostart":true}'
+
+# 12. 一键启动整组（串行，逐个等端口就绪）
+curl -s -X POST "$BASE/api/groups/myproj/start" \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 13. 一键关闭整组（反序）
+curl -s -X POST "$BASE/api/groups/myproj/stop" \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 14. 看服务组聚合状态
+curl -s "$BASE/api/groups"
+
+# 15. 自启动：看实现方式 + 上次编排结果
+curl -s "$BASE/api/autostart"
+
+# 16. 现在就跑一轮自启编排（验证配置，不改配置）
+curl -s -X POST "$BASE/api/autostart/run" \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 17. 删组（只删编排，不动进程）
+curl -s -X DELETE "$BASE/api/groups/myproj"
 ```
 
 ---
@@ -393,7 +572,13 @@ curl -s -X POST "$BASE/api/services/my-blog/stop" \
    用 `DELETE` 注销，或确实要按端口清理时用 `/kill`。
 10. **别把长驻服务交给面板**：面板启动的进程与容器同属一个 cgroup，
     `docker restart` 会把它们一起带走。长期在线的服务请用 systemd 等机制自托管，
-    面板只当"临时起停 + 看日志"的门面。
+    面板只当"临时起停 + 看日志"的门面。（例外：勾了「开机自启」的服务组会在面板
+    每次起来时被重新拉起，见 §2.11 —— 但那是"跟着面板复活"，不是独立存活。）
+11. **多服务项目一律用服务组，不要连调 N 次 `/start`**：逐个调会丢掉**顺序**这个语义，
+    而且失败时你拿不到一份统一的逐条结果。用 `POST /api/groups/<组名>/start`，
+    里面每个成员的成败都在 `items` 里。
+12. **别把 `skipped` 当失败**：组动作里 `skipped` 的含义是「无需动作」（已在跑 /
+    端口被别人占着 / 不是面板启动的），它是 `ok:true`。只有 `failed` 才是真的失败。
 
 ## 6. 常见问题
 

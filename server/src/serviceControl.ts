@@ -25,8 +25,11 @@ import {
   terminateGroup,
   type HostContext,
 } from './launcher.js';
-import { findProcessOnPort, isProcessAlive, waitForPortReady } from './processUtils.js';
+import { findProcessOnPort, isProcessAlive, killProcess, waitForPortReady } from './processUtils.js';
+import { adoptedRespawn, defaultRespawn, respawnOfRun } from './supervisor.js';
 import type {
+  KillByPortResult,
+  KillResult,
   LaunchResult,
   LogResult,
   ManagedRun,
@@ -42,6 +45,36 @@ const CARD_LOG_LINES = 10;
 /** 卡片日志最多读这么多字节（每 3 秒轮询一次，别读整份大日志） */
 const CARD_LOG_BYTES = 16 * 1024;
 
+/**
+ * 谁把服务拉起来的。只有三个来源，且**必须**区分：
+ * 看护拉起的要续接崩溃计数，用户/自启拉起的要清空计数 —— 判错就会
+ * 出现"用户手动拉起后第一次崩溃直接熔断"（在惩罚用户）或"连崩永远数不到 3"。
+ */
+export type LaunchVia = 'panel' | 'autostart' | 'watchdog';
+
+/**
+ * 生命周期埋点钩子 —— 由 watchdog.ts 实现，写事件流 + 驱动通知。
+ *
+ * 接口声明在**这里**（serviceControl 是被埋点的一方），实现在 watchdog：
+ * 这样依赖是单向的（watchdog → serviceControl），不会形成循环。
+ * 钩子是可选参数：没有它时启动/停止照常工作，只是不留事件。
+ */
+export interface OpsHooks {
+  /**
+   * 一次启动**即将发生**（前置校验已通过、spawn 之前）。
+   *
+   * 存在的理由：用户按「启动」这个动作**本身就是意图**，与它成功还是失败无关。
+   * 早先只在"启动成功"的钩子里重置看护状态，于是被自动停用的服务如果启动失败
+   * （实测：`./run.sh` 秒退 → 502），看护仍然是死的 —— 用户点了启动却什么也没改变。
+   */
+  onLaunchAttempt(name: string, via: LaunchVia): void;
+  onLaunched(name: string, via: LaunchVia): void;
+  onStartFailed(name: string, via: LaunchVia, reason: string): void;
+  onStopped(name: string, signal: string, message: string): void;
+  /** 面板「杀死」：按端口清进程（★ 2026-10-05 新增，见 onKilled 的说明） */
+  onKilled(name: string, signal: string, pids: number[], unregistered: boolean): void;
+}
+
 /** 带 HTTP 语义的业务错误 */
 export class ServiceError extends Error {
   constructor(
@@ -56,6 +89,8 @@ export class ServiceError extends Error {
 export interface ServiceControlOptions {
   killEnabled: boolean;
   dataDir: string;
+  /** 生命周期埋点（事件流 + 通知）；不传时启动/停止照常工作, 只是不留事件 */
+  hooks?: OpsHooks;
 }
 
 export class ServiceControl {
@@ -68,6 +103,18 @@ export class ServiceControl {
     private opts: ServiceControlOptions,
   ) {
     this.host = detectHostContext();
+  }
+
+  /**
+   * 装上生命周期埋点。
+   *
+   * 为什么要 setter 而不是构造参数：`Watchdog` 需要 `ServiceControl`（去重启服务），
+   * 而 `ServiceControl` 需要 `Watchdog` 的 hooks —— 构造参数会形成循环依赖。
+   * 装配顺序（见 index.ts）：先把 control 建出来，再建 watchdog，最后 setHooks。
+   * 不拆成两个类是因为"埋点"与"判定/动作"本就是不同层的职责。
+   */
+  setHooks(hooks: OpsHooks): void {
+    this.opts.hooks = hooks;
   }
 
   /** 某服务的日志文件路径（无论是否被托管都在同一个位置） */
@@ -130,6 +177,8 @@ export class ServiceControl {
 
     const recentLog =
       run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
+    // 看护状态（未托管时 undefined；旧记录按"已纳入、待观测"呈现）
+    const respawn = respawnOfRun(run);
 
     return {
       managed: Boolean(run),
@@ -147,11 +196,22 @@ export class ServiceControl {
       stopBlockedReason,
       note,
       recentLog,
+      // 看护状态跟随托管记录：没有记录（手起的服务）时 undefined —— 面板据此
+      // 显示"未纳管"，而不是假装"看护已关闭"。
+      // 旧记录（没有 respawn 字段）在这里**只读地**按"已纳入、待观测"呈现，
+      // 判据取自 supervisor.ts 的唯一入口 respawnOfRun（不在展示层另立一份默认值）。
+      ...(respawn ? { respawn } : {}),
     };
   }
 
-  /** 启动服务（面板「启动」按钮） */
-  async start(svc: RegisteredService): Promise<LaunchResult> {
+  /**
+   * 启动服务。
+   *
+   * `via` 决定看护状态怎么记（见 LaunchVia 的说明），默认 `panel` ——
+   * 面板按钮与 API 直调是同一语义（都是人/脚本明确要求的启动）。
+   */
+  async start(svc: RegisteredService, opts: { via?: LaunchVia } = {}): Promise<LaunchResult> {
+    const via = opts.via ?? 'panel';
     if (!this.opts.killEnabled) {
       throw new ServiceError(403, '服务端已禁用启动功能（KILL_ENABLED=false）');
     }
@@ -170,7 +230,17 @@ export class ServiceControl {
     }
 
     const prev = this.runtime.get(svc.name);
-    if (prev && this.isAlive(prev)) {
+    // ★ 2026-10-05：守护化记录**不能**用 `isAlive` 判活。
+    //
+    // `isAlive` 对 `daemonized` 直接返回 true（它没有可查的 PID，只能信端口），
+    // 于是"命令 fork 后自己退出"这类服务会被永久判成"已在运行" ——
+    // 实测 hx-pxy 就卡在这里：runtime.json 是 `state:running / pid:null / daemonized:true`,
+    // 点启动永远回 409「已在运行（PID 未知）」，而端口 28340 根本没人监听。
+    //
+    // 这类记录交给下面的**端口闸门**：端口上有人 = 真的在跑（409 并说明不是面板起的）；
+    // 端口空 = 可以重新启动。判据因此收敛到"端口"这一处事实，
+    // 与 `buildRunView` 对守护化记录的判定（probedOnline）同源。
+    if (prev && !prev.daemonized && this.isAlive(prev)) {
       throw new ServiceError(409, `服务已在运行（PID ${prev.pid ?? '未知'}），无需重复启动`);
     }
 
@@ -180,6 +250,9 @@ export class ServiceControl {
       const desc = holders.map((p) => `PID ${p.pid}${p.command ? ` (${p.command})` : ''}`).join(', ');
       throw new ServiceError(409, `端口 ${svc.port} 已被占用：${desc}；请先释放端口或改用其它端口`);
     }
+
+    // 用户/自启的启动意图在这里登记（看护自己的重启不重置计数，见 onLaunchAttempt）
+    this.opts.hooks?.onLaunchAttempt(svc.name, via);
 
     const logFile = this.logFileFor(svc.name);
     let outcome;
@@ -203,6 +276,21 @@ export class ServiceControl {
       command: svc.startCommand,
       mode: outcome.mode,
       state: 'running',
+      // 看护状态必须**现读**，不能用函数开头那个 `prev`：
+      // 中间那句 `hooks.onLaunchAttempt()` 可能已经把看护重新纳入（处理"被自动停用后
+      // 用户手动启动"），用陈旧的 `prev.respawn` 会把那次重置原样覆盖回去 ——
+      // 实测就是这个原因让"手动启动后看护仍显示已停用"。
+      //
+      // `seenRunning: true` 也必须在这里立：进程是我们自己 spawn 的，哪怕它在 5s 巡检
+      // 间隔之内就崩掉（从未被观测到 running），也算"我见过它跑"，
+      // 否则秒崩型的崩溃循环会被看护永久忽略。
+      respawn: {
+        ...(respawnOfRun(this.runtime.get(svc.name)) ?? defaultRespawn()),
+        // 首次被面板拉起 -> 纳入看护（`respawnOfRun` 对旧记录已给 enabled: true）
+        enabled: true,
+        seenRunning: true,
+        note: '面板启动，已纳入崩溃看护',
+      },
     };
     this.runtime.set(svc.name, run);
 
@@ -220,12 +308,12 @@ export class ServiceControl {
         // 命令自己退了：诚实地报失败，并把日志尾巴带出去让用户看到真正原因
         this.runtime.patch(svc.name, { state: 'failed', pid: null, exitAt: Date.now() });
         const tail = logTail.trim().split('\n').slice(-15).join('\n');
-        throw new ServiceError(
-          502,
-          `启动失败：进程已退出（命令: ${svc.startCommand}）${tail ? `\n--- 日志 ---\n${tail}` : ''}`,
-        );
+        const reason = `启动失败：进程已退出（命令: ${svc.startCommand}）`;
+        this.opts.hooks?.onStartFailed(svc.name, via, reason);
+        throw new ServiceError(502, `${reason}${tail ? `\n--- 日志 ---\n${tail}` : ''}`);
       }
       // 进程还在，只是还没监听端口（慢启动 / 端口写死与注册不一致）
+      this.opts.hooks?.onLaunched(svc.name, via);
       return {
         name: svc.name,
         pid: outcome.pid,
@@ -245,6 +333,7 @@ export class ServiceControl {
       daemonized = true;
       this.runtime.patch(svc.name, { daemonized: true, pid: null, pgid: null });
     }
+    this.opts.hooks?.onLaunched(svc.name, via);
 
     return {
       name: svc.name,
@@ -288,6 +377,7 @@ export class ServiceControl {
       exitAt: Date.now(),
       daemonized: false,
     });
+    this.opts.hooks?.onStopped(svc.name, signal, result.message);
     return {
       name: svc.name,
       signal,
@@ -295,6 +385,93 @@ export class ServiceControl {
       message: result.message,
       killedPids: [target],
     };
+  }
+
+  /**
+   * 面板「杀死」：按端口反查进程、逐个发信号，然后同步托管记录并埋点。
+   *
+   * ★ 2026-10-05 修「杀死之后再也起不来」。
+   * 早先这段逻辑在路由层，**只发信号、不动托管记录**，于是 `runtime.json` 里
+   * 仍写着 `state:'running' / pid:<已死>`。而 `start()` 的重复启动闸门是
+   * `isAlive(prev)`（state==='running' 且 pid 存活），两条分支都是死局：
+   *   · pid 还在但端口没人占 —— isProcessAlive 为真 -> 409「已在运行」
+   *   · pid 已被系统回收给别人 —— 同样 409，甚至可能误伤无关进程
+   * 用户看到的就是「杀死之后再也起不来」，而进程其实早就没了、端口也是空的。
+   *
+   * 为什么放在业务层而不是留在路由层：埋点钩子是私有的（只在 start/stop 里被调），
+   * 把动作下沉进来，事件流才能和「停止」一样记下这条动作 ——
+   * 「面板说杀掉了但进程还在」这类问题没有事件就无从查起。
+   *
+   * 与 `stop()` 的分工：stop 走**进程组**语义（只碰面板 spawn 的那一组）；
+   * kill 走**端口**语义，可能杀到用户在终端起的进程，所以顺手把托管记录放下，
+   * 让下一次「启动」不再被陈旧状态挡住。
+   */
+  async killByPort(
+    svc: RegisteredService,
+    signal: 'SIGTERM' | 'SIGKILL',
+  ): Promise<KillByPortResult> {
+    const procs = await findProcessOnPort(svc.port);
+    const results: KillResult[] = [];
+    for (const p of procs) {
+      try {
+        killProcess(p.pid, signal);
+        results.push({
+          name: svc.name,
+          pid: p.pid,
+          command: p.command,
+          signal,
+          ok: true,
+          message: `已发送 ${signal} 至进程 ${p.pid}`,
+        });
+      } catch (err) {
+        results.push({
+          name: svc.name,
+          pid: p.pid,
+          command: p.command,
+          signal,
+          ok: false,
+          message: (err as Error).message,
+        });
+      }
+    }
+
+    // 端口上没有进程也要往下走：托管记录可能仍声称在跑（服务早死了但没人对账），
+    // 而"点杀死"这个动作本身就是用户的明确意图 —— 无论如何都该把状态放开。
+    if (procs.length === 0) {
+      return {
+        ok: false,
+        name: svc.name,
+        signal,
+        results,
+        released: this.releaseRun(svc.name),
+        message: `未找到占用端口 ${svc.port} 的进程（服务可能已停止）`,
+      };
+    }
+
+    const released = this.releaseRun(svc.name);
+    this.opts.hooks?.onKilled(svc.name, signal, results.map((r) => r.pid), signal === 'SIGKILL');
+    return { ok: true, name: svc.name, signal, results, released };
+  }
+
+  /**
+   * 把托管记录从"声称在跑"放开（★ 2026-10-05）。
+   *
+   * `stopRequested: true` 是必需的：看护 5s 一轮巡检，看到"声称在跑但进程没了"
+   * 会当成崩溃去拉起 —— 用户刚亲手杀死的服务被立刻拉回来就是打地鼠
+   * （supervisor.ts 第 2 条边界：用户停的绝不重启）。
+   */
+  private releaseRun(name: string): boolean {
+    const run = this.runtime.get(name);
+    if (!run) return false;
+    this.runtime.patch(name, {
+      state: 'stopped',
+      pid: null,
+      pgid: null,
+      daemonized: false,
+      exitAt: Date.now(),
+      stopRequested: true,
+    });
+    return true;
   }
 
   /**
@@ -324,7 +501,6 @@ export class ServiceControl {
     return removed;
   }
 
-  /** 读日志尾巴（前端「日志」弹窗） */
   logs(name: string, tail: number): LogResult {
     const run = this.runtime.get(name);
     const logFile = run?.logFile ?? this.logFileFor(name);
@@ -339,3 +515,4 @@ export class ServiceControl {
     };
   }
 }
+

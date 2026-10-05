@@ -7,6 +7,15 @@
 #   · 容器网络隔离，无法探测宿主端口的占用
 #   · lsof/fuser 反查到的进程、kill 信号都作用于容器内，而非宿主
 #
+# 开机自启（用户 2026-09-15）：
+#   ① 容器这一层：restart: unless-stopped ↓ 已经保证 "Docker 一起来，hx-webx 就在"；
+#      再让 Docker 服务本身开机自启即可（多数发行版装完 docker 就是 enabled）。
+#   ② 服务组这一层：服务端启动后读 data/groups.json，把标了 autostart 的组
+#      按顺序拉起来（每个都等端口就绪）。已经在跑的成员会跳过，不会重复拉起。
+#      宽限期 12s 是留给宿主自己的开机流程（systemd 单元 / 桌面自启）的，
+#      避免 Docker 抢在用户自己的服务前面占端口。
+#   想关掉 ② 就设 HX_WEBX_AUTOSTART=false（关掉后 /api/info 的 autostartMode 会说明）。
+#
 # 面板「启动」怎么落到宿主（用户 2026-09-14）：
 #   容器里没有宿主的用户与工具链（uv、node 版本、项目路径全是宿主的），
 #   所以启动走 nsenter -t 1 -m -p -i -u -n 进入宿主命名空间，
@@ -43,6 +52,17 @@ services:
       HX_WEBX_HOST_GID: "1000"
       HX_WEBX_HOST_HOME: /home/hx
       HX_WEBX_HOST_PID: "1"     # pid: host 下宿主 init 恒为 1
+      # ---- 服务组自启动 ----
+      # true(默认) = 服务端启动后把标了 autostart 的服务组一并拉起
+      HX_WEBX_AUTOSTART: "true"
+      # 默认不把 HX-Webx 自己当成可自启的服务（它由上面这条 restart policy 负责）。
+      # 只有把服务端注册进面板、且确实想让它整体自托管时，才设 HX_WEBX_AUTOSTART_SELF=1。
+      HX_WEBX_AUTOSTART_SELF: "0"
+      # ---- 崩溃看护（2026-10-04）----
+      # true(默认) = 每 5s 巡检面板托管过的服务，异常退出自动重启；
+      #              60s 内连崩 3 次 -> 熔断 30s；连续熔断 2 次 -> 自动停用看护并落盘警告。
+      # 设 false 只关闭「自动重启」，事件流与桌面通知仍照常工作。
+      HX_WEBX_WATCHDOG: "true"
     volumes:
       - hx-webx-data:/data      # 持久化 registry.json + 运行态 runtime.json + 日志 logs/
       # 可选：把宿主项目目录挂进来做数据目录备份场景

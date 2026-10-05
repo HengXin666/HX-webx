@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ServiceView } from '../types';
 import { ServiceIconWithStatus } from './ServiceIcon';
+import { RespawnBadge, respawnNeedsAttention } from './RespawnBadge';
 
 interface StatusDotProps {
   online: boolean;
@@ -49,10 +50,16 @@ function Stat({ label, value }: StatProps) {
 export function Header({
   count,
   onlineCount,
+  groupCount,
+  autostartCount,
   infoUptime,
 }: {
   count: number;
   onlineCount: number;
+  /** 已配置的服务组数量（0 时不显示，避免多一个恒为 0 的指标） */
+  groupCount?: number;
+  /** 已开启开机自启的组数（0 时不显示） */
+  autostartCount?: number;
   infoUptime?: number;
 }) {
   return (
@@ -67,6 +74,8 @@ export function Header({
       <div className="stats">
         <Stat label="已注册服务" value={count} />
         <Stat label="在线" value={onlineCount} />
+        {groupCount !== undefined && groupCount > 0 && <Stat label="服务组" value={groupCount} />}
+        {autostartCount !== undefined && autostartCount > 0 && <Stat label="开机自启" value={autostartCount} />}
         <Stat label="运行时长" value={infoUptime !== undefined ? fmtUptime(infoUptime) : '—'} />
       </div>
     </header>
@@ -109,6 +118,7 @@ export function ServiceCard({
   onOpenLogs,
   onCopyText,
   starting,
+  onToggleWatchdog,
 }: {
   svc: ServiceView;
   proxyUrl: string;
@@ -125,6 +135,12 @@ export function ServiceCard({
   /** 复制任意文本 (路径 / 启动命令) */
   onCopyText: (text: string, label: string) => void;
   starting: boolean;
+  /**
+   * 开关崩溃看护。为 undefined 表示这个服务没有托管记录（手起的）——
+   * 那种情况下**不渲染开关**，而不是渲染一个点了没用的按钮：
+   * 看护的边界是"只碰面板启动过的服务"，界面上必须能看出这条边界。
+   */
+  onToggleWatchdog?: (enabled: boolean) => void;
 }) {
   const [confirm, setConfirm] = useState<'none' | 'terminate' | 'kill' | 'unregister' | 'stop'>('none');
   const [showLog, setShowLog] = useState(false);
@@ -164,7 +180,9 @@ export function ServiceCard({
       )}
       {confirm === 'kill' && (
         <>
-          <span className="confirm-hint">强制杀死 (SIGKILL) 并移除？</span>
+          {/* ★ 2026-10-05：把"注册项也没了"写进确认行 —— 这是不可撤销的那一步，
+              而"进程被杀"用户本来就预期到了。 */}
+          <span className="confirm-hint">强制杀死 (SIGKILL) 并移除注册？</span>
           <button className="btn btn-sm btn-danger" onClick={onKill}>确认杀死</button>
         </>
       )}
@@ -179,7 +197,11 @@ export function ServiceCard({
   );
 
   return (
-    <article className={`card ${svc.online ? '' : 'card-offline'}`}>
+    <article
+      className={`card ${svc.online ? '' : 'card-offline'} ${
+        respawnNeedsAttention(run.respawn) ? 'card-alert' : ''
+      }`}
+    >
       <div className="card-head">
         <div className="card-title-row">
           {/* 图标 + 右下角状态点：一眼看清"这是谁、在不在"（用户 2026-09-14） */}
@@ -187,7 +209,21 @@ export function ServiceCard({
           <h3 className="card-title" title={svc.name}>{svc.name}</h3>
           <span className={`badge badge-${svc.source}`}>{SOURCE_LABEL[svc.source]}</span>
           {badge && <span className={`badge ${badge.cls}`} title={run.note ?? ''}>{badge.text}</span>}
+          {/* 崩溃看护：崩了会不会被自动拉起来（用户 2026-10-04） */}
+          <RespawnBadge state={run.respawn} />
+          {/* 基建级：这台的看护永不放弃 —— 让人一眼看出"它躺着我也会一直拉"（★ 2026-10-05） */}
+          {svc.critical && (
+            <span className="badge badge-critical" title="基建级服务：连崩也不会自动停用看护，改为退避重试直到回来">
+              基建
+            </span>
+          )}
           {svc.ttlMs > 0 && <span className="badge badge-ttl">TTL</span>}
+          {/* 所属服务组（派生字段）：一眼看出这个服务是哪个项目的一部分 */}
+          {(svc.groups ?? []).map((g) => (
+            <span key={g} className="badge badge-group" title={`属于服务组 ${g}`}>
+              {g}
+            </span>
+          ))}
         </div>
         <div className="card-actions">
           <button className="btn btn-sm btn-ghost" title="打开直连地址" onClick={onOpen}>打开</button>
@@ -278,6 +314,20 @@ export function ServiceCard({
                 onClick={() => setConfirm('stop')}
               >停止</button>
               <button className="btn btn-sm btn-outline" onClick={onOpenLogs} title="查看该服务的日志">日志</button>
+              {/* 看护开关：只对面板托管过的服务出现（没托管就没有"自动拉起"可言） */}
+              {onToggleWatchdog && run.respawn && (
+                <button
+                  className={`btn btn-sm ${run.respawn.enabled ? 'btn-outline' : 'btn-ghost'}`}
+                  title={
+                    run.respawn.enabled
+                      ? '看护已开：异常退出会自动重启，1 分钟内连崩 3 次则熔断'
+                      : '看护已关：崩溃不会被自动拉起'
+                  }
+                  onClick={() => onToggleWatchdog(!run.respawn!.enabled)}
+                >
+                  {run.respawn.enabled ? '看护开' : '看护关'}
+                </button>
+              )}
             </div>
             <div className="card-foot-manage">
               <button className="btn btn-sm btn-outline" onClick={() => setConfirm('unregister')}>移除</button>
