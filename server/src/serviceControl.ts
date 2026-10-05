@@ -71,7 +71,7 @@ export interface OpsHooks {
   onLaunched(name: string, via: LaunchVia): void;
   onStartFailed(name: string, via: LaunchVia, reason: string): void;
   onStopped(name: string, signal: string, message: string): void;
-  /** 面板「杀死」：按端口清进程（★ 2026-10-05 新增，见 onKilled 的说明） */
+  /** 面板「杀死」：按端口清进程（2026-10-05 新增，见 onKilled 的说明） */
   onKilled(name: string, signal: string, pids: number[], unregistered: boolean): void;
 }
 
@@ -230,7 +230,7 @@ export class ServiceControl {
     }
 
     const prev = this.runtime.get(svc.name);
-    // ★ 2026-10-05：守护化记录**不能**用 `isAlive` 判活。
+    // 2026-10-05：守护化记录**不能**用 `isAlive` 判活。
     //
     // `isAlive` 对 `daemonized` 直接返回 true（它没有可查的 PID，只能信端口），
     // 于是"命令 fork 后自己退出"这类服务会被永久判成"已在运行" ——
@@ -390,7 +390,7 @@ export class ServiceControl {
   /**
    * 面板「杀死」：按端口反查进程、逐个发信号，然后同步托管记录并埋点。
    *
-   * ★ 2026-10-05 修「杀死之后再也起不来」。
+   * 2026-10-05 修「杀死之后再也起不来」。
    * 早先这段逻辑在路由层，**只发信号、不动托管记录**，于是 `runtime.json` 里
    * 仍写着 `state:'running' / pid:<已死>`。而 `start()` 的重复启动闸门是
    * `isAlive(prev)`（state==='running' 且 pid 存活），两条分支都是死局：
@@ -454,7 +454,7 @@ export class ServiceControl {
   }
 
   /**
-   * 把托管记录从"声称在跑"放开（★ 2026-10-05）。
+   * 把托管记录从"声称在跑"放开（2026-10-05）。
    *
    * `stopRequested: true` 是必需的：看护 5s 一轮巡检，看到"声称在跑但进程没了"
    * 会当成崩溃去拉起 —— 用户刚亲手杀死的服务被立刻拉回来就是打地鼠

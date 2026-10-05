@@ -18,7 +18,7 @@ import type {
 } from '../types.js';
 
 /**
- * 基建服务的默认名单（★ 2026-10-05）。
+ * 基建服务的默认名单（2026-10-05）。
  *
  * 为什么是硬编码名单而不是让人每次都记得传 `critical: true`：
  * 这个标记的**价值恰恰在没人想起它的时候** —— 服务是被看护自动拉起的，
@@ -136,18 +136,18 @@ export function createApiRouter(
       path,
       healthPath,
       description: body.description?.trim() || undefined,
-      // ★ 用户 2026-09-13: 注册时带上项目绝对路径与启动命令,
+      // 用户 2026-09-13: 注册时带上项目绝对路径与启动命令,
       //   面板上就能「VSCode 打开 / 复制路径 / 复制启动命令」, 不用再记端口和目录。
-      // ★ 用户 2026-09-14: 这两个字段现在【会被真的执行】—— 面板「启动」按钮
+      // 用户 2026-09-14: 这两个字段现在【会被真的执行】—— 面板「启动」按钮
       //   就在 workdir 下跑 startCommand（见 serviceControl.ts）。
       workdir: body.workdir?.trim()
         ? resolvePath(body.workdir.trim().replace(/^~(?=\/|$)/, homedir()))
         : undefined,
       startCommand: body.startCommand?.trim() || undefined,
-      // ★ 用户 2026-09-14: 卡片上要显示服务自己的图标。
+      // 用户 2026-09-14: 卡片上要显示服务自己的图标。
       //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
       icon: body.icon?.trim() || undefined,
-      // ★ 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
+      // 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
       //   不传时按注册名自动识别（见 isCriticalDefault），显式传则以其为准。
       critical: body.critical === true ? true : body.critical === false ? false : isCriticalDefault(name),
       source,
@@ -183,7 +183,7 @@ export function createApiRouter(
   });
 
   /**
-   * 启动服务（★ 用户 2026-09-14 新增）
+   * 启动服务（用户 2026-09-14 新增）
    * 在服务注册的 workdir 下执行 startCommand；端口占用 / 未配命令 / 已在运行都明确拒绝。
    */
   router.post('/services/:name/start', async (req: Request, res: Response) => {
@@ -200,7 +200,7 @@ export function createApiRouter(
   });
 
   /**
-   * 停止服务（★ 用户 2026-09-14 新增）
+   * 停止服务（用户 2026-09-14 新增）
    * 只终止【面板自己启动的】进程组；手工起的服务不在托管记录里，会明确拒绝。
    * SIGTERM 优雅（默认），SIGKILL 直接强杀。保留注册（要彻底清掉用 /kill）。
    */
@@ -218,7 +218,7 @@ export function createApiRouter(
     }
   });
 
-  /** 查看服务日志（★ 用户 2026-09-14 新增）：面板托管的日志落盘在 data/logs/<name>.log */
+  /** 查看服务日志（用户 2026-09-14 新增）：面板托管的日志落盘在 data/logs/<name>.log */
   router.get('/services/:name/logs', (req: Request, res: Response) => {
     const name = req.params.name as string;
     if (!registry.get(name)) return fail(res, 404, `服务不存在: ${name}`);
