@@ -76,7 +76,7 @@ export function useServiceActions(api: UseServicesResult) {
     async (name: string) => {
       try {
         await api.kill(name, 'SIGKILL');
-        // ★ 2026-10-05：说清「注册项会被一并移除」。
+        // 2026-10-05：说清「注册项会被一并移除」。
         // 早先只说"进程已被 SIGKILL 终止并从列表移除"，用户下次想启动时会发现
         // 卡片已经不在了、只能重新登记 —— 那是意外而不是预期，提示里必须提前讲明。
         toast.push(
@@ -245,7 +245,7 @@ export function useServiceActions(api: UseServicesResult) {
       const parts: string[] = [];
       if (r.services.length > 0) parts.push(`已注册: ${r.services.map((s) => s.name).join(', ')}`);
       if (r.processes.length > 0) parts.push(`系统进程: ${r.processes.map((p) => `PID ${p.pid}`).join(', ')}`);
-      return `⚠ 端口 ${port} 已被占用（${parts.join('；')}）`;
+      return `端口 ${port} 已被占用（${parts.join('；')}）`;
     },
     [api],
   );

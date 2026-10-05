@@ -18,7 +18,7 @@ export interface RegisteredService {
   createdAt: number;
   updatedAt: number;
   ttlMs: number;
-  /** 基建级服务：连崩也不自动停用看护，改为无限退避重试（★ 2026-10-05） */
+  /** 基建级服务：连崩也不自动停用看护，改为无限退避重试（2026-10-05） */
   critical?: boolean;
 }
 
@@ -44,7 +44,7 @@ export interface RespawnState {
   /**
    * 看护是否**亲眼见过这个服务处于 running**（自本次托管记录建立以来）。
    *
-   * ★ 面板必须读它：`false` 意味着这条 failed 是**历史**（服务端重建留下的死记录），
+   * 面板必须读它：`false` 意味着这条 failed 是**历史**（服务端重建留下的死记录），
    * 看护不会追认重启 —— 运维页显示"已纳入看护"，而实际上永远不会有人拉起它。
    * 这是最容易把"没人管"误读成"有人管"的一类，总览页据此把它列进待办。
    */
@@ -364,3 +364,58 @@ export interface OpsWatchdogResponse {
   notify: { available: boolean; reason?: string; source?: string };
   items: OpsWatchdogItem[];
 }
+
+// ---- 定时提醒 (2026-10-05) ----
+
+export interface ReminderSound {
+  kind: 'system' | 'none';
+  /** 宿主视角的音频文件绝对路径 */
+  file?: string;
+}
+
+export interface Reminder {
+  id: string;
+  name: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  title: string;
+  body: string;
+  /** 库存图标名 或 宿主视角文件路径 */
+  icon?: string;
+  sound: ReminderSound;
+  /** true = 通知永不自动消失，必须手动关（用户明确要求的语义） */
+  sticky: boolean;
+  createdAt: number;
+  updatedAt: number;
+  lastFiredAt: number | null;
+  fireCount: number;
+  /** 派生：还有多久响（面板显示倒计时） */
+  nextInMs: number;
+  /** 派生：配置的音效文件在宿主上确实存在 */
+  soundAvailable: boolean;
+}
+
+export interface ReminderList {
+  items: Reminder[];
+  /** 实测在本机存在的可选音效 */
+  sounds: Array<{ label: string; file: string }>;
+  minIntervalMinutes: number;
+}
+
+export interface ReminderInput {
+  name: string;
+  enabled?: boolean;
+  intervalMinutes?: number;
+  title?: string;
+  body?: string;
+  icon?: string;
+  sound?: ReminderSound;
+  sticky?: boolean;
+}
+
+/**
+ * 面板的顶层视图（侧栏导航项）。2026-10-05 从 PanelTabs.tsx 迁到这里 ——
+ * 横向 Tab 栏已被侧栏（Shell.tsx）取代, 但**类型仍是共享契约**
+ * （App 持有当前页、Shell 负责渲染导航）, 所以留在 types 里而不是随手删掉。
+ */
+export type PanelTab = 'overview' | 'groups' | 'all' | 'autostart' | 'reminders' | 'ops';

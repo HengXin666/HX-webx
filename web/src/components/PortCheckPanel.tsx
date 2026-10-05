@@ -56,7 +56,7 @@ export function PortCheckPanel({
       {result && (
         <div className={`port-result ${result.used ? 'port-used' : 'port-free'}`}>
           <div className="port-result-title">
-            {result.used ? `⚠ 端口 ${result.port} 已被占用` : `✓ 端口 ${result.port} 空闲`}
+            {result.used ? `端口 ${result.port} 已被占用` : `端口 ${result.port} 空闲`}
           </div>
           {result.services.length > 0 && (
             <ul className="port-occupants">

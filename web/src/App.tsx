@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Input } from '@hx/ui';
 import { useServices } from './hooks/useServices';
-import { Header } from './components/ServiceCard';
+import { useAuth } from './hooks/useAuth';
+import { useToast } from './hooks/useToast';
+import { LoginPage } from './components/LoginPage';
+import { Shell } from './components/Shell';
+import { RemindersTab } from './components/RemindersTab';
 import { RegisterModal } from './components/RegisterModal';
 import { PortCheckPanel } from './components/PortCheckPanel';
 import { LogModal } from './components/LogModal';
@@ -8,7 +13,7 @@ import { GroupCard } from './components/GroupCard';
 import { GroupModal } from './components/GroupModal';
 import { AutostartTab } from './components/AutostartTab';
 import { OpsTab } from './components/OpsTab';
-import { PanelTabs } from './components/PanelTabs';
+import type { PanelTab } from './types';
 import { OverviewTab } from './components/OverviewTab';
 import { computeAttention, countByLevel, type AttentionTarget } from './attention';
 import { ServicesTab } from './components/ServicesTab';
@@ -17,6 +22,29 @@ import type { ServiceGroupView } from './types';
 import { AI_PROMPT } from './aiPrompt';
 
 export default function App() {
+  const { authenticated, username, local, login, logout } = useAuth();
+  const toast = useToast();
+  // 提醒条数只用于 Tab 徽章 —— 拉一次、30s 刷一次足够（提醒本身由服务端调度，不靠前端）。
+  const [reminderCount, setReminderCount] = useState(0);
+  useEffect(() => {
+    if (authenticated !== true) return;
+    let alive = true;
+    const pull = async () => {
+      try {
+        const res = await fetch('/api/reminders');
+        const body = (await res.json()) as { ok: boolean; data?: { items: unknown[] } };
+        if (alive && body.ok && body.data) setReminderCount(body.data.items.length);
+      } catch {
+        /* 徽章拉不到不影响面板 */
+      }
+    };
+    void pull();
+    const t = setInterval(() => void pull(), 30_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [authenticated]);
   const {
     services,
     groups,
@@ -85,7 +113,7 @@ export default function App() {
    * 只有在真的没配任何组时才退回平铺 —— 硬要给没编组的服务造一个"未分组"假组，
    * 反而是把展示层的概念塞进了数据模型。
    */
-  const [tab, setTab] = useState<'overview' | 'groups' | 'all' | 'autostart' | 'ops'>('overview');
+  const [tab, setTab] = useState<PanelTab>('overview');
   /** 编辑中的服务组（null = 新建） */
   const [groupEdit, setGroupEdit] = useState<{ open: boolean; group: ServiceGroupView | null }>({
     open: false,
@@ -100,10 +128,22 @@ export default function App() {
   const logSvc = useMemo(() => services.find((s) => s.name === logName) ?? null, [services, logName]);
   /** 没配任何组时，分组视图没有意义 —— 自动退回平铺 */
   const hasGroups = groups.length > 0;
-  const activeTab: 'overview' | 'groups' | 'all' | 'autostart' | 'ops' =
-    tab === 'groups' && !hasGroups ? 'all' : tab;
-  /** 已开启自启的组（badge 与自启页共用） */
+  // 注解用 PanelTab（**不要再抄一遍字面量联合**）: 抄的话每次加 Tab 都要改三处,
+  // 漏一处就是"新 Tab 打不开"或"比较无重叠"的编译错, 而三处名字还各不相同。
+  const activeTab: PanelTab = tab === 'groups' && !hasGroups ? 'all' : tab;
+  /** 已开启自启的组（侧栏底部显示 + 自启页共用） */
   const autostartCount = useMemo(() => groups.filter((g) => g.autostart).length, [groups]);
+  /** 服务端运行时长（原来在顶部 Header 上，2026-10-05 重构移到侧栏底部） */
+  const uptimeLabel = useMemo(() => {
+    const s = info?.uptimeSec;
+    if (!s || s <= 0) return undefined;
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = Math.floor(s % 60);
+    if (h > 0) return `已运行 ${h}h ${m}m`;
+    if (m > 0) return `已运行 ${m}m ${sec}s`;
+    return `已运行 ${sec}s`;
+  }, [info?.uptimeSec]);
   /**
    * 运维告警数（Tab 徽章）：**熔断中的 + 看护被停用的**服务数。
    *
@@ -158,87 +198,117 @@ export default function App() {
     else if (target.tab === 'groups') setFilter(target.group ?? '');
   };
 
+  // 只在**从别的机器**访问且未登录时才渲染登录页。
+  // 本机回环时服务端直接放行(见 server/src/guard.ts), authenticated 恒为 true ——
+  // 所以坐在本机的人根本看不到这一页。理由见 LoginPage.tsx 文件头。
+  if (authenticated === false) {
+    return <LoginPage onLogin={login} />;
+  }
+  // 还在探测 -> 占位。不显示面板(会闪一下空数据), 也不显示登录页(会闪一下又跳走)。
+  if (authenticated === null) {
+    return (
+      <div className="grid h-screen w-screen place-items-center bg-background">
+        <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <span className="icon-[solar--refresh-linear] size-4 animate-spin" />
+          正在检查登录状态…
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="app">
-      <Header
-        count={services.length}
-        onlineCount={onlineCount}
-        groupCount={info?.groupCount}
-        autostartCount={autostartCount}
-        infoUptime={info?.uptimeSec}
-      />
-
-      <main className="main">
-        <PanelTabs
-          tab={activeTab}
-          onTab={setTab}
-          groupCount={groups.length}
-          serviceCount={services.length}
-          autostartCount={autostartCount}
-          opsAlertCount={opsAlertCount}
-          opsArmed={ops?.stats.armed ?? 0}
-          hasGroups={hasGroups}
-          attentionErrors={attentionCounts.error}
-          attentionWarns={attentionCounts.warn}
-        />
-
-        <div className="toolbar">
-          <div className="toolbar-left">
-            {searchable && (
-              <div className="search-box">
-                <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="按名称 / 端口 / 描述搜索…"
-                  spellCheck={false}
-                />
-              </div>
+    <>
+      <Shell
+        page={activeTab}
+        onNav={setTab}
+        stats={{ services: services.length, online: onlineCount, groups: groups.length }}
+        badges={{
+          ops: opsAlertCount,
+          attention: attentionCounts.error,
+          reminders: reminderCount,
+        }}
+        autostartGroups={autostartCount}
+        uptimeLabel={uptimeLabel}
+        footer={
+          <div className="mt-1.5 flex items-center gap-2 text-[10px] text-muted-foreground/70">
+            <span title="本地统一认证中心的当前会话">
+              {local ? '本机（免登录）' : `已登录: ${username ?? '—'}`}
+            </span>
+            {/* 本机免登录时**不显示**退出登录: 退出对回环无效(下次请求又被放行),
+                留着这个按钮会让人以为"我退出了却又进去了"= 看起来像 bug。 */}
+            {!local && (
+              <button className="underline hover:text-foreground" onClick={() => void logout()}>
+                退出
+              </button>
             )}
-            <button
-              className={`btn btn-outline ${showPortPanel ? 'btn-active' : ''}`}
+          </div>
+        }
+      >
+        {/* 服务语境工具栏。**只在看服务的 Tab 出现**:
+            「端口查询 / 新建服务组 / AI 提示词 / 注册服务」都是动作式入口,
+            摆在「提醒」页上会让那一屏看起来像"服务管理页多了一块" ——
+            而提醒跟服务管理没有关系 (截图实证, 2026-10-05)。 */}
+        {(activeTab === 'overview' || activeTab === 'groups' || activeTab === 'all') && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-4 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {searchable && (
+              <Input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="按名称 / 端口 / 描述搜索…"
+                spellCheck={false}
+                className="h-8 w-56"
+              />
+            )}
+            <Button
+              variant={showPortPanel ? 'secondary' : 'outline'}
+              size="sm"
               onClick={() => setShowPortPanel((v) => !v)}
             >
               端口查询
-            </button>
+            </Button>
             {/* 入口永远可见（只要有服务可编）：只在 hasGroups 时显示会形成一个死角 ——
                 一个组都没有的时候，分组视图和「新建服务组」占位卡都还没出现，
                 用户就没有任何地方能创建第一个组了。 */}
             {services.length > 0 && (
-              <button
-                className="btn btn-outline"
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => setGroupEdit({ open: true, group: null })}
                 title="把几个服务编成一组，一键一起起停"
               >
                 新建服务组
-              </button>
+              </Button>
             )}
-            <button
-              className="btn btn-outline"
+            <Button
+              variant="outline"
+              size="sm"
               title="复制一段给 AI 的接入提示词"
               onClick={() => void copyText(AI_PROMPT)}
             >
               AI 提示词
-            </button>
+            </Button>
             {managedRunning > 0 && (
-              <span className="toolbar-hint" title="由面板启动且当前在运行的服务数">
+              <span className="text-xs text-muted-foreground" title="由面板启动且当前在运行的服务数">
                 面板托管运行中: {managedRunning}
               </span>
             )}
             {info && info.launchEnabled === false && (
-              <span className="toolbar-hint toolbar-hint-warn" title="KILL_ENABLED=false 时启动/停止一并禁用">
+              <span className="text-xs text-amber-400" title="KILL_ENABLED=false 时启动/停止一并禁用">
                 启动/停止已禁用（KILL_ENABLED=false）
               </span>
             )}
             {info && info.execMode === 'unavailable' && (
-              <span className="toolbar-hint toolbar-hint-warn" title={info.execReason}>
+              <span className="text-xs text-amber-400" title={info.execReason}>
                 无法启动(环境不支持)
               </span>
             )}
           </div>
-          <button className="btn btn-primary btn-lg" onClick={() => setShowRegister(true)}>
+          <Button variant="primary" onClick={() => setShowRegister(true)}>
             注册服务
-          </button>
+          </Button>
         </div>
+        )}
 
         {showPortPanel && (
           <PortCheckPanel
@@ -288,6 +358,10 @@ export default function App() {
             onToggle={(g, next) => void doToggleAutostart(g, next)}
             onRun={() => void doRunAutostart()}
           />
+        )}
+
+        {activeTab === 'reminders' && (
+          <RemindersTab onToast={(text, kind) => toast.push(kind ?? 'info', text)} />
         )}
 
         {activeTab === 'ops' && (
@@ -365,15 +439,7 @@ export default function App() {
             onRetry={() => void refresh()}
           />
         )}
-      </main>
-
-      <footer className="app-footer">
-        <span>HX-Webx v{info?.version ?? '0.3.0'} · 数据目录见服务端日志</span>
-        <span title={info?.execDetail}>启动通道: {info?.execMode ?? '—'}</span>
-        <span title={info?.autostartDetail}>自启: {info?.autostartMode ?? '—'}</span>
-        <a href="/api/info" target="_blank" rel="noreferrer">API 状态</a>
-        <a href={`${window.location.origin}/api/services`} target="_blank" rel="noreferrer">服务列表 JSON</a>
-      </footer>
+      </Shell>
 
       <RegisterModal
         open={showRegister}
@@ -395,6 +461,6 @@ export default function App() {
           onSubmit={doSaveGroup}
         />
       )}
-    </div>
+    </>
   );
 }

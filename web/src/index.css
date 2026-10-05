@@ -1,0 +1,102 @@
+/* hx-webx 样式入口 (2026-10-05 迁移到 HX-UI)
+ *
+ * ## 为什么必须写 @source / @plugin
+ *
+ * Tailwind v4 的自动内容探测**只扫项目自身目录**, 不跟进 node_modules / file: 链接的包。
+ * 而 HX-UI 是 file: 依赖, 它的组件里写的类 (bg-card / border-border / rounded-lg ...)
+ * 因此**从来没被生成过** —— 组件渲染出来了, 但全是裸 HTML 样式。
+ * 实测证据 (gh-pool 迁移时记录的, 同一机制): 生成的 CSS 里 .bg-card 0 次,
+ * 而 --background 变量在(那来自 @import 的 tokens.css)。
+ * 症状是"像个没 CSS 的页面", 但控制台**零报错** —— 最难查的那类。
+ *
+ * ## 为什么图标要显式登记
+ *
+ * 图标名写在数据字符串里时 Tailwind 扫不到, 必须在 @source inline 里登记;
+ * 少了它图标是**空位且不报错**。
+ */
+@import '@hx/ui/styles.css';
+@plugin '@iconify/tailwind4';
+
+/* HX-UI 库源码 —— 类名的真正来源 */
+@source '../../../HXLoLis/components/HX-UI/src';
+/* 本项目源码 */
+@source './';
+
+/* 本项目图标登记 (solar 线性风格, 与 HX-UI 的视觉一致)。
+ * 只有写在 JSX 类名里的才算"扫得到", 其余都在这里补。 */
+@source inline('icon-[solar--server-linear]');
+@source inline('icon-[solar--server-square-linear]');
+@source inline('icon-[solar--layers-linear]');
+@source inline('icon-[solar--play-circle-linear]');
+@source inline('icon-[solar--stop-circle-linear]');
+@source inline('icon-[solar--restart-linear]');
+@source inline('icon-[solar--document-text-linear]');
+@source inline('icon-[solar--minimalistic-magnifer-line-duotone]');
+@source inline('icon-[solar--add-circle-linear]');
+@source inline('icon-[solar--close-circle-linear]');
+@source inline('icon-[solar--trash-bin-trash-linear]');
+@source inline('icon-[solar--refresh-linear]');
+@source inline('icon-[solar--copy-linear]');
+@source inline('icon-[solar--link-linear]');
+@source inline('icon-[solar--square-arrow-right-up-linear]');
+@source inline('icon-[solar--folder-path-connect-linear]');
+@source inline('icon-[solar--code-square-linear]');
+@source inline('icon-[solar--file-terminal-linear]');
+@source inline('icon-[solar--shield-check-linear]');
+@source inline('icon-[solar--lock-keyhole-linear]');
+@source inline('icon-[solar--key-minimalistic-square-linear]');
+@source inline('icon-[solar--bell-ring-linear]');
+@source inline('icon-[solar--alarm-linear]');
+@source inline('icon-[solar--volume-loud-linear]');
+@source inline('icon-[solar--volume-cross-linear]');
+@source inline('icon-[solar--heart-pulse-linear]');
+@source inline('icon-[solar--check-circle-linear]');
+@source inline('icon-[solar--danger-triangle-linear]');
+@source inline('icon-[solar--question-circle-linear]');
+@source inline('icon-[solar--minus-circle-linear]');
+@source inline('icon-[solar--clock-circle-linear]');
+@source inline('icon-[solar--chart-2-linear]');
+@source inline('icon-[solar--settings-linear]');
+@source inline('icon-[solar--users-group-rounded-linear]');
+@source inline('icon-[solar--menu-dots-linear]');
+@source inline('icon-[solar--arrow-right-up-linear]');
+/* HX-UI 组件**自带默认图标**, 它们出现在库源码里、不在本项目 JSX 里 ——
+ * 所以本项目不登记它们, 用到就是**空位且不报错**。
+ * 这是子代理在迁移时抓到的静默失败风险, 这里一并补上:
+ *   EmptyState 默认 icon   = inbox-linear
+ *   DataBoundary denied    = lock-keyhole-minimalistic-linear
+ *   DataBoundary error     = danger-triangle-linear (本项目已用它, 见下)
+ */
+@source inline('icon-[solar--inbox-linear]');
+@source inline('icon-[solar--lock-keyhole-minimalistic-linear]');
+@source inline('icon-[solar--waterdrop-linear]');
+@source inline('icon-[solar--gallery-linear]');
+@source inline('icon-[solar--moon-sleep-linear]');
+@source inline('icon-[solar--eye-linear]');
+@source inline('icon-[solar--running-2-linear]');
+/* 组编辑弹窗 (GroupModal) 的成员行操作: 上移 / 下移
+ * （「移出组」复用上面的 close-circle-linear） */
+@source inline('icon-[solar--alt-arrow-up-linear]');
+@source inline('icon-[solar--alt-arrow-down-linear]');
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* 服务卡片网格: 用 Tailwind 的响应式列数表达, 不再手写 media query */
+@source inline('grid-cols-[repeat(auto-fill,minmax(310px,1fr))]');
+
+/*
+ * 迁移期临时保留: 尚未迁到 HX-UI 的组件仍用旧的自定义 class。
+ * 没有这一行, 那些组件会**裸奔**（按钮没样式、卡片没边框）——因为它们的
+ * class 只定义在 styles.css 里, 而入口已改成 index.css。
+ * 迁移完成后删掉下面这行并删掉 styles.css（见 App 的迁移进度）。
+ */
+@import './styles.css';

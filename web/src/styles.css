@@ -928,6 +928,377 @@ code {
   text-decoration: underline;
 }
 
+/* ---------- 登录页 (本地统一认证中心, 2026-10-05) ---------- */
+
+.login-wrap {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(1200px 600px at 50% -10%, rgba(59, 130, 246, 0.13), transparent 60%),
+    var(--bg-0);
+}
+
+.login-card {
+  width: min(420px, 100%);
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px 26px 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.login-probe {
+  display: grid;
+  place-items: center;
+  gap: 16px;
+  color: var(--text-1);
+  font-size: 13px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.login-desc {
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 0 0 20px;
+}
+
+.login-field {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.login-field > span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+
+.login-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-0);
+  color: var(--text-0);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.login-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.login-error {
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  color: var(--danger);
+  font-size: 12.5px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  margin-bottom: 14px;
+}
+
+.login-submit {
+  width: 100%;
+  justify-content: center;
+  padding: 10px;
+  font-size: 14px;
+}
+
+.login-hint {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+/* ---------- 定时提醒 (2026-10-05) ----------
+   风格取向: "二次元"不等于堆满粉色。这里只做三件事 —— 柔和的渐变、
+   圆角与一点辉光、以及中英混排时留给颜文字的呼吸感。
+   目的是"每天看十几次也不烦", 而不是第一眼惊艳: 提醒会被高频看到,
+   高刺激配色会很快变成噪音。 */
+
+.reminder-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+/* 文字块**不撑满**剩余空间（`0 1 auto` 而非 `1 1 auto`）:
+   撑满会把按钮推到右边缘, 看起来像整屏的全局操作; 收紧后按钮紧跟文字块,
+   归属关系一眼可见。文字很长时仍允许它收缩（`1`），不会把按钮顶出容器。 */
+.reminder-head-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.reminder-new-btn {
+  flex: 0 0 auto;
+}
+
+.reminder-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-0);
+}
+
+.reminder-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+/* 预设快捷卡片 */
+.reminder-presets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  margin-bottom: 20px;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.06), rgba(139, 92, 246, 0.06));
+}
+
+.reminder-presets-label {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.reminder-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-1);
+  color: var(--text-0);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.reminder-preset:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.reminder-preset-emoji {
+  font-size: 15px;
+}
+
+.reminder-preset-hint {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+/* 提醒卡片网格 */
+.reminder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.reminder-card {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 16px 12px;
+  background: linear-gradient(160deg, var(--bg-1), var(--bg-0));
+  overflow: hidden;
+}
+
+/* 左上一道柔光: 让卡片有"活着的"感觉, 但不至于抢眼 */
+.reminder-card::before {
+  content: '';
+  position: absolute;
+  inset: -40% 60% 60% -20%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.18), transparent 70%);
+  pointer-events: none;
+}
+
+.reminder-card-off {
+  opacity: 0.55;
+}
+
+.reminder-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.reminder-card-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.reminder-card-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.reminder-card-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminder-card-interval {
+  font-size: 11.5px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+/* 「必须手动关闭」是这条提醒最该被看见的属性 —— 给独立配色, 不给通用徽章样式 */
+.reminder-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+}
+
+.reminder-badge-sticky {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.reminder-card-body {
+  margin-bottom: 12px;
+}
+
+.reminder-card-title {
+  font-size: 14px;
+  color: var(--text-0);
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.reminder-card-text {
+  font-size: 12.5px;
+  color: var(--text-1);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.reminder-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reminder-card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+}
+
+/* 编辑弹窗 */
+.reminder-modal {
+  width: min(520px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.reminder-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.reminder-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-0);
+}
+
+.reminder-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+}
+
+.reminder-field-inline {
+  flex: 0 0 150px;
+}
+
+.reminder-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-0);
+  padding-bottom: 14px;
+  cursor: pointer;
+}
+
+.reminder-check em {
+  display: block;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+.reminder-textarea,
+.reminder-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-0);
+  color: var(--text-0);
+  font-size: 14px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.reminder-textarea:focus,
+.reminder-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.reminder-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 /* ---------- Scrollbar ---------- */
 
 ::-webkit-scrollbar {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { markUnauthenticated } from './useAuth';
 import type {
   ApiResponse,
   AutostartRunResult,
@@ -28,6 +29,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     body = (await res.json()) as ApiResponse<T>;
   } catch {
     /* 非 JSON 响应 */
+  }
+  // 401 = "服务端说我未登录"。这是一个**信号**, 不只是错误:
+  // 会话会中途失效(过期/容器重建), 若只在挂载时探一次, 表现就是
+  // "面板还开着但点什么都报错"。所以这里广播出去, 由 useAuth 切登录页。
+  // 见 hooks/useAuth.ts 文件头。
+  if (res.status === 401) {
+    markUnauthenticated();
   }
   if (!res.ok || !body?.ok) {
     throw new Error(body?.error ?? `请求失败 (HTTP ${res.status})`);
