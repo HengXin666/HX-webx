@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Button, EmptyState } from '@hx/ui';
 import type { GroupActionItem, ServiceView } from '../types';
 import { ServiceCard } from './ServiceCard';
 
@@ -12,6 +13,11 @@ import { ServiceCard } from './ServiceCard';
  * 为什么把 `onToggleWatchdog` 的**回调判据**放在这里而不是卡片里：
  * 卡片只负责"有没有看护可切"（`respawn` 存在与否），切了之后怎么提示由本层决定 ——
  * 这样服务卡在任何使用场景下都只做展示，不自己弹 toast。
+ *
+ * 视觉层 2026-10-05 迁到 HX-UI：空态从手写 `empty-state`/`empty-title`/`empty-sub`
+ * 换成库的 `EmptyState`（文案与两个分支动作原样保留），按钮换成 `Button`，
+ * 卡片网格继续用 `grid-cols-[repeat(auto-fill,minmax(310px,1fr))]`（该工具类已在
+ * `index.css` 的 `@source inline` 里登记）。原 `btn`/`card-grid` 自定义 class 删除。
  */
 export function ServicesTab({
   services,
@@ -68,22 +74,24 @@ export function ServicesTab({
   return (
     <>
       {empty && (
-        <div className="empty-state">
-          <div className="empty-title">{services.length === 0 ? '还没有注册任何服务' : '没有匹配的服务'}</div>
-          <div className="empty-sub">
-            {services.length === 0
+        <EmptyState
+          text={services.length === 0 ? '还没有注册任何服务' : '没有匹配的服务'}
+          hint={
+            services.length === 0
               ? '点击右上角「注册服务」，或让 AI 通过 API 注册后自动出现在这里'
-              : '换个关键词试试'}
-          </div>
-          {services.length === 0 ? (
-            <button className="btn btn-primary" onClick={onRegisterFirst}>注册第一个服务</button>
-          ) : (
-            <button className="btn btn-outline" onClick={onRetry}>刷新</button>
-          )}
-        </div>
+              : '换个关键词试试'
+          }
+          action={
+            services.length === 0 ? (
+              <Button variant="primary" onClick={onRegisterFirst}>注册第一个服务</Button>
+            ) : (
+              <Button variant="outline" onClick={onRetry}>刷新</Button>
+            )
+          }
+        />
       )}
 
-      <div className="card-grid">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-4">
         {filtered.map((svc) => {
           const proxyUrl = `${origin}/proxy/${encodeURIComponent(svc.name)}/`;
           return (
@@ -92,8 +100,11 @@ export function ServicesTab({
               svc={svc}
               proxyUrl={proxyUrl}
               starting={startingName === svc.name}
-              onOpen={() => onOpen(proxyUrl)}
-              onCopy={() => onCopyText(proxyUrl, '代理地址')}
+              // 「打开」= 直连地址: 拼接判据收敛在 ServiceCard 内部一处 (回环 host 归一为
+              // localhost), 本层只负责把 URL 交给 window.open。见 note:
+              // .agents/notes/implemented/bug-fix/2026-10-05-open-must-target-direct-url.md
+              onOpen={(directUrl) => onOpen(directUrl)}
+              onOpenProxy={(proxied) => onOpen(proxied)}
               onCopyText={(text, label) => onCopyText(text, label)}
               onUnregister={() => onUnregister(svc.name)}
               onTerminate={() => onTerminate(svc.name)}
