@@ -177,6 +177,38 @@ export function serviceBaseUrls(host: string, port: number, protocol: 'http' | '
   return [...new Set(urls)];
 }
 
+/**
+ * 服务自己的网页地址 —— 也就是可以不经面板代理、直接敲进浏览器的那个地址。
+ *
+ * 为什么 host 归一成 localhost 而不是保留注册项里的写法（用户 2026-10-05 实测）:
+ * 注册项习惯写 127.0.0.1, 而 Vite dev server 默认只监听 [::1], 于是拼出来的
+ * http://127.0.0.1:28218/ 连不上（000）, http://localhost:28218/ 通（200）。
+ * localhost 让浏览器自己按双栈回退, 对「只监听 v4」与「只监听 v6」都对;
+ * 顺带避免 ::1 拼出 http://::1:28218/ 这种非法 URL（IPv6 要加方括号）。
+ *
+ * 这里故意不复用 serviceBaseUrls(): 那份是给服务端自己发请求用的候选列表
+ * （要逐个试, 所以保留 v4/v6 两形态）; 这份是拼给人看的, 只能出一个结果。
+ * 混用会让面板把 http://[::1]:28218/ 这种地址塞给用户。
+ *
+ * 前端有一份同名同判据的实现（web/src/directUrl.ts）, 供拿不到服务端下发值时兜底。
+ * 两处注释互指, 改一处必须改另一处。
+ */
+export function serviceDirectUrl(svc: {
+  host: string;
+  port: number;
+  protocol: 'http' | 'https';
+  path?: string;
+}): string {
+  const loopback =
+    svc.host === '127.0.0.1' ||
+    svc.host === 'localhost' ||
+    svc.host === '::1' ||
+    svc.host === '[::1]';
+  const host = loopback ? 'localhost' : svc.host;
+  const basePath = svc.path && svc.path !== '/' ? svc.path : '';
+  return `${svc.protocol}://${host}:${svc.port}${basePath}/`;
+}
+
 /** 把 healthPath 规整成以 / 开头 */
 export function normalizePath(healthPath: string): string {
   return healthPath.startsWith('/') ? healthPath : `/${healthPath}`;

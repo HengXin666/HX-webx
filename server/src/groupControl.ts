@@ -21,7 +21,7 @@ import type {
   ServiceGroup,
   ServiceGroupView,
 } from './types.js';
-import { checkHealth } from './processUtils.js';
+import { checkHealth, serviceDirectUrl } from './processUtils.js';
 
 export class GroupControl {
   constructor(
@@ -66,6 +66,9 @@ export class GroupControl {
         // 只有启动没问题时才退到停止侧的原因（如"不是面板启动的"）。
         reason: run.startBlockedReason ?? run.stopBlockedReason,
         port: svc.port,
+        // 成员自己的网页地址: 前端组卡片点了要能直接开它, 而组视图此前只有 port,
+        // 缺 protocol/host/path —— 不在这里下发, 前端就得为开个网页再拉一次列表。
+        url: serviceDirectUrl(svc),
         workdir: svc.workdir,
         startCommand: svc.startCommand,
         ...(run.respawn ? { respawn: run.respawn } : {}),

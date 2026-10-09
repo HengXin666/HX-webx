@@ -1791,6 +1791,41 @@ code {
   text-decoration: underline;
 }
 
+/* 成员已注销（组里留着坏名字）时名字退化成纯文本：
+   不给 hover 下划线、不给手型光标 —— 它点不动，界面上就该看得出来点不动。 */
+.gm-name-dead {
+  cursor: default;
+  color: var(--text-2);
+}
+
+.gm-name-dead:hover {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+
+/* 定位图标：默认压到很低的存在感，行内 hover 才浮出来 ——
+   它是次要动作，常亮会把整组的主动作（打开网页）挤成配角。 */
+.gm-locate {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.gm-locate:hover {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--bg-3);
+}
+
 .gm-port {
   color: var(--text-2);
   font-family: var(--font-mono);

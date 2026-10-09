@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "node scripts/typecheck.mjs"
+    "typecheck": "node scripts/typecheck.mjs",
+    "test:route": "esbuild scripts/route.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/route.test.mjs --log-level=error && node node_modules/.cache/route.test.mjs"
   },
   "dependencies": {
     "@hx/ui": "file:../../../HXLoLis/components/HX-UI",

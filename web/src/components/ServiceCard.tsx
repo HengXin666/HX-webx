@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Badge, Button, Card, CardContent, CardFooter, cn, type BadgeProps } from '@hx/ui';
 import type { ServiceView } from '../types';
+import { serviceDirectUrl } from '../directUrl';
 import { ServiceIconWithStatus } from './ServiceIcon';
 import { RespawnBadge, respawnNeedsAttention } from './RespawnBadge';
 
@@ -207,22 +208,10 @@ export function ServiceCard({
  const [confirm, setConfirm] = useState<'none' | 'terminate' | 'kill' | 'unregister' | 'stop'>('none');
  const [showLog, setShowLog] = useState(false);
 
- const basePath = svc.path && svc.path !== '/' ? svc.path : '';
- // 直连地址的 host 要做一次归一: 回环地址一律写成 `localhost`。
- // 决策与实测见 .agents/notes/implemented/bug-fix/2026-10-05-open-must-target-direct-url.md
- //
- // 为什么不能直接用注册项里的 host (用户 2026-10-05 实测):
- // 注册项习惯写 `127.0.0.1`, 但 Vite dev server 默认只监听 `[::1]`,
- // 于是拼出来的 `http://127.0.0.1:28218/` 连不上 (000), 而
- // `http://localhost:28218/` 通 (200)。用户点「打开」拿不到页面,
- // 会误判成"面板的代理映射坏了"。
- // `localhost` 让浏览器自己按两栈回退, 所以它对"只监听 v4"与"只监听 v6"都对;
- // 顺带避免 `::1` 拼出 `http://::1:28218/` 这种非法 URL (IPv6 要加方括号)。
- const isLoopback =
- svc.host === '127.0.0.1' || svc.host === 'localhost' ||
- svc.host === '::1' || svc.host === '[::1]';
- const directHost = isLoopback ? 'localhost' : svc.host;
- const direct = `${svc.protocol}://${directHost}:${svc.port}${basePath}/`;
+ // 直连地址: 判据已抽到 ./directUrl.ts —— 服务组里的成员条项也用同一份, 抄一份
+ // 在这里的话两处 host 归一规则迟早不同步（表现: 卡片点得开、组里点不开）。
+ // 规则本身的理由（回环 host 为什么要写成 localhost）见那个文件头。
+ const direct = serviceDirectUrl(svc);
  const run = svc.run;
  const badge = runBadge(run);
 

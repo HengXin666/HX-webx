@@ -455,6 +455,14 @@ export interface GroupMemberView {
   /** 不能启停的原因（取服务的 startBlockedReason / stopBlockedReason） */
   reason?: string;
   port?: number;
+  /**
+   * 该成员「自己的」网页地址（直连，不经面板 /proxy/ 映射）。
+   * 由服务端现算下发，而不是让前端拼：拼接要用到 protocol/host/path 三个注册字段，
+   * 而这些字段此前并不下发到组视图 —— 前端手上只有 port，拼不出来，
+   * 只能为了开个网页再拉一次完整服务列表。
+   * 同一判据的前端说明见 web/src/directUrl.ts。
+   */
+  url?: string;
   workdir?: string;
   startCommand?: string;
   /** 崩溃看护状态（组卡片上要能看出"这一组的成员崩了会不会被拉起来"） */

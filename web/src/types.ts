@@ -228,6 +228,13 @@ export interface GroupMemberView {
   canStop: boolean;
   reason?: string;
   port?: number;
+  /**
+   * 该成员自己的网页地址（直连, 不经面板 /proxy/ 映射）, 由服务端下发。
+   * 用户 2026-10-09 要求: 服务组里每一条服务项点了要打开它自己的网页。
+   * 以前点名字只是「在列表里定位它」, 而定位需要 protocol/host/path 三个字段,
+   * 组视图手上只有 port —— 所以这个地址由服务端现算下发 (server/src/groupControl.ts)。
+   */
+  url?: string;
   workdir?: string;
   startCommand?: string;
   respawn?: RespawnState;

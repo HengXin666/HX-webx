@@ -15,6 +15,16 @@ import type { GroupMemberView, ServiceGroupView } from '../types';
  *   （见 serviceControl.buildGroupView）。
  * - **跳过要说人话**：成员是用户自己在终端起的（非面板托管）时，组停止会把它
  *   记成"跳过"而不是失败 —— 面板不该假装自己停了别人的进程。
+ *
+ * ## 成员条项点一下 = 打开它「自己的」网页（用户 2026-10-09）
+ *
+ * 以前点成员名是「切到全部服务页并把搜索词设成它的名字」。用户要的是
+ * 「每一条服务的项都应该能直接打开网页, 打开的是它们对应的网页, 而不是我们的代理网页」
+ * —— 点这里期望的是**把那个服务打开**, 而不是**在面板里找到它**。
+ *
+ * 所以名字按钮改为打开 m.url（服务端下发的直连地址, 见 server/src/groupControl.ts）。
+ * 「在列表里定位」没有被删掉, 而是缩成名字后面的一个定位图标: 它仍然有用
+ * （要看这个服务的启停 / 日志 / 看护按钮时得去它的完整卡片）, 只是不再是默认动作。
  */
 export function GroupCard({
   group,
@@ -24,6 +34,7 @@ export function GroupCard({
   onEdit,
   onDelete,
   onOpenService,
+  onLocateService,
 }: {
   group: ServiceGroupView;
   busy: boolean;
@@ -31,7 +42,10 @@ export function GroupCard({
   onStopAll: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onOpenService: (name: string) => void;
+  /** 打开该成员自己的网页（直连地址） */
+  onOpenService: (url: string) => void;
+  /** 在「全部服务」列表里定位该成员（次要动作） */
+  onLocateService: (name: string) => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -95,14 +109,39 @@ export function GroupCard({
           >
             <span className="gm-order">{i + 1}</span>
             <span className={m.online ? 'dot dot-online' : 'dot dot-offline'} />
-            <button
-              className="gm-name"
-              onClick={() => onOpenService(m.name)}
-              title="在下方服务列表里定位它"
-            >
-              {m.name}
-            </button>
+            {/* 名字 = 真链接: 中键新标签 / 右键复制地址这些浏览器既有能力都保留。
+                m.url 是服务端下发的直连地址; 没有地址（成员已注销）时退化成纯文本,
+                而不是渲染一个点了没反应的按钮。 */}
+            {m.url ? (
+              <a
+                className="gm-name"
+                href={m.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onOpenService(m.url as string);
+                }}
+                title={`打开 ${m.name} 自己的网页 ${m.url}`}
+              >
+                {m.name}
+              </a>
+            ) : (
+              <span className="gm-name gm-name-dead" title={m.reason ?? '该成员没有可用地址'}>
+                {m.name}
+              </span>
+            )}
             {m.port !== undefined && <span className="gm-port">:{m.port}</span>}
+            {/* 次要动作: 去这张卡片的完整形态看启停 / 日志 / 看护 */}
+            <button
+              className="gm-locate"
+              onClick={() => onLocateService(m.name)}
+              title="在「全部服务」里定位它（看启停 / 日志 / 看护）"
+              aria-label={`在全部服务里定位 ${m.name}`}
+            >
+              <span className="icon-[solar--eye-linear] size-3" aria-hidden />
+            </button>
             <span className="gm-state">{memberState(m)}</span>
           </li>
         ))}

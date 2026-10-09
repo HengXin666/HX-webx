@@ -1,6 +1,7 @@
 import { AppFrame, Badge, SidebarNavItemButton, type SidebarNavBadge, type SidebarNavItem } from '@hx/ui';
 import type { ReactNode } from 'react';
 import type { PanelTab } from '../types';
+import { buildHref } from '../route';
 
 /**
  * 应用外壳 —— 侧栏导航 + 主区（2026-10-05 迁移到 HX-UI）。
@@ -13,6 +14,13 @@ import type { PanelTab } from '../types';
  * 原来的 Tab 栏在宽度不足时会把标签挤成两行，而 HX-WebX 的 Tab 数已到 6 个
  * （总览/分组/全部/自启动/提醒/运维）。侧栏在窄屏下天然可滚动，且能给分组留位置
  * —— 6 个平铺标签已经看不出"哪些是看服务、哪些是看运维"。
+ *
+ * ## 侧栏项是 `<a>` 而不是 `<button>`（用户 2026-10-09）
+ *
+ * 每个页面都有自己的 URL 之后，导航就必须是个真链接：中键新标签打开、右键
+ * 复制链接地址、Ctrl+点击 —— 这些是浏览器给链接的既有能力，用 button 全都没有。
+ * `SidebarNavItemButton` 渲染出来是 `<button>`，所以这里把它包进 `<a href>`;
+ * 点击时不走默认跳转, 而是拦截后交给 `useRoute` 做同页切换（不整页重载）。
  */
 
 const NAV: Array<{ id: PanelTab; label: string; icon: string; group: string }> = [
@@ -94,14 +102,27 @@ export function Shell({
                       badge: badgeFor(n.id),
                     };
                     return (
-                      <SidebarNavItemButton
+                      <a
                         key={n.id}
-                        item={item}
-                        onClick={() => onNav(n.id)}
-                        className={
-                          n.id === page ? 'bg-primary/10 ring-1 ring-inset ring-primary/25' : undefined
-                        }
-                      />
+                        href={buildHref(n.id)}
+                        // 拦截默认跳转: 同页切换就够了, 整页重载会把服务列表重新拉一遍。
+                        // 修饰键（中键 / Ctrl / Cmd）不拦 —— 那种点击就是要开新标签。
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                          e.preventDefault();
+                          onNav(n.id);
+                        }}
+                        className="block rounded-md"
+                      >
+                        <SidebarNavItemButton
+                          item={item}
+                          className={
+                            n.id === page
+                              ? 'bg-primary/10 ring-1 ring-inset ring-primary/25'
+                              : undefined
+                          }
+                        />
+                      </a>
                     );
                   })}
                 </div>

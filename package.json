@@ -24,7 +24,8 @@
     "notes:new": "node .agents/skills/hx-agent-notes/scripts/new-note.ts",
     "notes:archive": "node .agents/skills/hx-agent-notes/scripts/archive-note.ts",
     "notes:board": "node .agents/skills/hx-agent-notes/scripts/build-board.ts --init board.html",
-    "test:reminders": "node server/test/reminders.test.mjs"
+    "test:reminders": "node server/test/reminders.test.mjs",
+    "test:directurl": "node server/test/directurl.test.mjs"
   },
   "keywords": [
     "service-discovery",

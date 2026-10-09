@@ -20,6 +20,7 @@ import { ServicesTab } from './components/ServicesTab';
 import { useServiceActions } from './hooks/useServiceActions';
 import type { ServiceGroupView } from './types';
 import { AI_PROMPT } from './aiPrompt';
+import { useRoute } from './route';
 
 export default function App() {
   const { authenticated, username, local, login, logout } = useAuth();
@@ -97,7 +98,17 @@ export default function App() {
     startGroup, stopGroup, runAutostart, fetchEvents, toggleWatchdog, runWatchdog, testNotify });
 
   const [showRegister, setShowRegister] = useState(false);
-  const [filter, setFilter] = useState('');
+  /**
+   * 当前页面 + 搜索词 —— 唯一真源是**浏览器地址**（用户 2026-10-09: 每个页面都要有
+   * 自己的 URL）。这两个 state 不再独立存在: 它们由地址派生, 改它们即改地址。
+   *
+   * 为什么连搜索词也进地址: 只做页面级 URL 的话, 「帮我看 gh-pool 那一项」这种
+   * 诉求仍然发不出去 —— 对方打开页面还得自己在几十张卡里找一遍。
+   */
+  const { tab, q: filter, navigate } = useRoute();
+  /** 改搜索词: 走 replace, 否则打 10 个字就在历史里塞 10 条 */
+  const setFilter = (next: string) => navigate({ q: next }, { replace: true });
+  const setTab = (next: PanelTab) => navigate({ tab: next });
   /**
    * 四个 Tab（用户 2026-09-15 要求"分不同的 tab"；2026-10-04 加运维）：
    *  - `groups`   分组视图：一个项目的前端后端放一起，整组一键启停 —— **默认页**；
@@ -113,7 +124,6 @@ export default function App() {
    * 只有在真的没配任何组时才退回平铺 —— 硬要给没编组的服务造一个"未分组"假组，
    * 反而是把展示层的概念塞进了数据模型。
    */
-  const [tab, setTab] = useState<PanelTab>('overview');
   /** 编辑中的服务组（null = 新建） */
   const [groupEdit, setGroupEdit] = useState<{ open: boolean; group: ServiceGroupView | null }>({
     open: false,
@@ -399,8 +409,9 @@ export default function App() {
                 onStopAll={() => void doStopGroup(g.name)}
                 onEdit={() => setGroupEdit({ open: true, group: g })}
                 onDelete={() => void doDeleteGroup(g.name)}
-                onOpenService={(name) => {
-                  // 「在服务列表里定位它」：切到平铺视图并把搜索词设成服务名
+                onOpenService={(url) => window.open(url, '_blank', 'noopener')}
+                onLocateService={(name) => {
+                  // 次要动作：切到平铺视图并把搜索词设成服务名（要看它的启停 / 日志 / 看护）
                   setTab('all');
                   setFilter(name);
                 }}
