@@ -296,7 +296,7 @@ export function RegisterModal({
  </Button>
  {portInfo && (
  <span
- className={`text-xs ${portInfo.startsWith('') ? 'text-emerald-400' : 'text-amber-400'}`}
+ className={`text-xs ${portInfo.startsWith('') ? 'text-success-fg' : 'text-warning-fg'}`}
  >
  {portInfo}
  </span>

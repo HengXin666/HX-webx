@@ -170,7 +170,7 @@ export function AutostartTab({
                       busyGroup === g.name
                         ? 'text-muted-foreground'
                         : g.autostart
-                          ? 'font-semibold text-emerald-400'
+                          ? 'font-semibold text-success-fg'
                           : 'text-muted-foreground',
                     )}
                   >
@@ -215,7 +215,7 @@ export function AutostartTab({
                       <span
                         className={cn(
                           'min-w-0 break-words',
-                          i.action === 'started' && 'text-emerald-400',
+                          i.action === 'started' && 'text-success-fg',
                           i.action === 'failed' && 'text-destructive',
                         )}
                       >

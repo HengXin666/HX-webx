@@ -252,11 +252,13 @@ HX-webx/
 │       ├── notify.ts       # 桌面通知通道（宿主会话探测 + 去重限流）
 │       ├── supervisor.ts   # 看护判定：崩溃窗口 / 熔断 / 退避 / 自动停用
 │       ├── watchdog.ts     # 看护循环与埋点（判定与动作在这里汇合）
+│       ├── resources.ts    # 资源采样：/proc 直读内存与 CPU，环形历史 + 阈值告警
 │       ├── processUtils.ts # 端口查进程 / kill / 健康检查 / 开浏览器
 │       └── routes/
 │           ├── api.ts      # /api 注册发现与生命周期接口
 │           ├── groups.ts   # /api/groups 与 /api/autostart
 │           ├── ops.ts      # /api/ops 事件流 / 看护 / 通知体检
+│           ├── resources.ts # /api/ops/resources 当前值 / 曲线 / 手动采样 / 清空
 │           └── proxy.ts    # /proxy 前端代理
 ├── web/                    # React + TypeScript + Vite 前端面板
 │   └── src/
@@ -265,9 +267,9 @@ HX-webx/
 │       ├── attention.ts    # 「需要处理」的**唯一**判据（总览清单 + Tab 徽章共用）
 │       ├── components/     # 服务卡片 / 注册弹窗 / 端口查询 / 日志弹窗
 │       │                   # + 服务组卡片 / 组编辑弹窗 / 自启动面板
-│       │                   # + 总览页 / 运维面板 / Tab 栏 / 看护徽章 / 全部服务 Tab
+│       │                   # + 总览页 / 运维面板 / 资源监控页 / 全部服务 Tab
 │       ├── hooks/          # useServices / useServiceActions / useToast
-│       └── styles.css      # 深色主题
+│       └── index.css       # 入口（HX-UI 样式 + 图标登记）
 ├── docs/AI-INTEGRATION.md  # AI 接入文档
 ├── .agents/notes/          # 决策记录（改非平凡代码要同步更新）
 └── data/                   # 运行数据（registry.json / runtime.json / logs/，gitignore）
@@ -296,6 +298,10 @@ HX-webx/
 | POST | `/api/ops/watchdog/:name` | 开关某个服务的崩溃看护（`{enabled}`） |
 | POST | `/api/ops/watchdog/tick` | 立即巡检一轮（不等下一个 5s 周期） |
 | POST | `/api/ops/notify/test` | 发一条测试通知（真实 DBus 调用，结果落事件流） |
+| GET | `/api/ops/resources` | **资源监控总览**（当前值 + 系统曲线 + 逐服务表 + 告警；`?limit` 控制曲线点数） |
+| GET | `/api/ops/resources/:name` | 单个服务的资源曲线与峰值 |
+| POST | `/api/ops/resources/tick` | 立即采一轮（不等下一个采样周期） |
+| POST | `/api/ops/resources/reset` | 清空历史样本与告警（不动注册表与运行态） |
 | GET | `/api/services/:name/icon` | **服务图标**（自动发现；找不到 404 → 前端用占位） |
 | PUT | `/api/services/:name` | **编辑注册项**（改端口/命令/描述等；不动进程，不能改名） |
 | POST | `/api/services/:name/kill` | 终止 / 杀死进程（按端口反查，任何进程；**保留注册项**） |
@@ -309,8 +315,12 @@ HX-webx/
   失败连续计数，卡片变灰、黄点警示。
 - **代理**：基于 `http-proxy-middleware`，支持 WebSocket 透传；代理失败会反馈给健康监控。
 - **杀死语义**：`kill` 先按端口反查 PID（lsof / fuser / netstat 自动适配），
-  `SIGKILL` 成功后自动从注册表移除，确保「杀掉就是彻底干净」。
+  `SIGKILL` 成功后**保留注册项**（配置是用户资产，杀掉的是进程不是声明）。
 - **启动 / 停止语义**：启动走 `launcher.ts` 的宿主通道（容器内 `nsenter` + `setpriv` 降权），
   端口是就绪判据；停止只杀 `runtime.json` 里记的进程组。设计取舍与已否决的替代方案见
   `.agents/notes/implemented/feature/2026-09-14-panel-launch-services.md`。
+- **资源监控**：每 3 秒直读 `/proc`（容器 `pid: host`，看到的就是宿主进程表）采一次内存与 CPU，
+  只采面板托管且在跑的服务；最近一小时留成环形历史，常驻内存超 1.5GB 或 CPU 超 90% 会写一条
+  `resource.mem_high` / `resource.cpu_high` 进事件流（同类告警 10 分钟内只写一次）。
+  决策见 `.agents/notes/implemented/feature/2026-10-27-resource-monitor.md`。
 - **安全边界**：默认绑定 `localhost`，仅本机访问；killing 由本机用户权限决定。

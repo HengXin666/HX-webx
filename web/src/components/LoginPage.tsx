@@ -55,7 +55,7 @@ export function LoginPage({
           </div>
 
           <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
-            你正在从**别的机器**访问本机服务。登录一次，之后本机的各个服务面板
+            你正在从别的机器访问本机服务. 登录一次, 之后本机的各个服务面板
             （gh-pool / HX-Pxy / HX-Email / qBittorrent …）都不用再单独登录了。
           </p>
 

@@ -31,6 +31,15 @@ Status: implemented
      **这三行缺一不可**：Tailwind v4 的自动探测不跟进 `file:` 链接的包,
      少了 `@source` 库组件里的类（`bg-card` / `border-border` …）**一个都不会生成**,
      症状是"像没 CSS 的页面"但控制台零报错。
+   - **`@source` 的路径基准是本文件所在目录, 不是仓库根**（2026-10-27 实测）。
+     写 `../../../HXLoLis/components/HX-UI/src` 会解析到 `/home/hx/Loli/code/AI`,
+     那里没有 HXLoLis, 于是**库的类名一个都不生成**; 正确的是四层
+     `../../../../HXLoLis/components/HX-UI/src`。
+     与 `web/package.json` 的 `file:../../../...`、`web/tsconfig.json` 的 `paths`
+     是**同一份相对路径**, 但那两处以 `web/` 为基准（所以少一层就是对的）——
+     只有 CSS 这一处要四层, 这是它最容易抄错的地方。
+     失败形态是**静默的**: 构建成功、控制台零报错, 但 `StateDot` 的 `sr-only` 不生效,
+     于是读屏文本被渲染成可见文字, 把服务卡片撑成竖排（实拍发现）。
    - 图标必须逐个 `@source inline` 登记 —— 图标名写在数据字符串或库默认值里时扫不到,
      少了就是**空位且不报错**。
 3. **外壳**（`web/src/components/Shell.tsx`，新增；`PanelTabs.tsx` 删除）
@@ -53,9 +62,13 @@ Status: implemented
 ## Consequences
 
 - 面板视觉与 gh-pool / ps-pool 同源; 改样式不必再翻几百行 CSS。
-- `web/src/styles.css` 在迁移期**暂时保留**并在 `index.css` 里 `@import` ——
-  尚未迁完的组件（`ServiceIcon` / `RespawnBadge` 等）仍用旧 class, 去掉会让它们裸奔。
-  迁移完成即删。
+- `web/src/styles.css`（2868 行）**已删除**（2026-10-27）。迁移期它曾被 `index.css`
+  `@import` 兜底（未迁完的组件仍用旧 class, 去掉会裸奔）; 全部组件迁完之后
+  用逐 class 扫描确认 `styles.css` 里定义的 349 个 class **零引用**才删,
+  删后 `typecheck` 与 `vite build` 仍为 0 退出码, 七个页面截图逐页核对无裸奔。
+- 语义色一律走 token (`text-success-fg` / `bg-warning/10` / `border-destructive/45`),
+  不写 `amber-* emerald-* violet-*` 这类调色盘色 —— 换肤时它们不跟着变,
+  这是库的 `--color-success` / `--color-warning` / `--color-danger` 桥接存在的理由。
 - 54 条库告警仍在 `npx tsc` 原始输出里, 这是**共享资产侧的既有状况**
   （gh-pool 同样一批）, 正解是库发布编译产物（dist + .d.ts）;
   不该为一个消费方改库。
@@ -79,6 +92,13 @@ Status: implemented
 - **不改 `build` 脚本, 保留 `tsc -b && vite build`**: 少改一处。否决:
   那 54 条会让 `npm run build` 永久失败, 而 `vite build` 单独跑是好的 ——
   于是每个人都得记住"要用另一个命令", 且 CI 一跑就红。把语义分开才诚实。
+- **保留 `styles.css` 作为"历史遗留的兜底"** (迁移完成后不删): 少一次验证。否决:
+  留着它, 下一个改动会继续往里加 class, 于是"视觉判据收敛到一处"这件事静默失效,
+  而没有任何门禁会发现。删之前先扫引用, 删之后跑构建与逐页截图 —— 那两步比留着便宜。
+- **图表页自己写 SVG 折线, 不引 `recharts`**: 少一个重依赖 (它带 39 个传递包)。
+  否决: HX-UI 的 `HxLineChart / HxAreaChart` 已经解决了这类页面最容易做错的三件事
+  (响应式容器、统一提示面板、增量动画), 自己写等于把这三件重做一遍,
+  而且视觉会与另两个面板的图表再次分叉 —— 这正是 2026-10-05 那次迁移要消灭的问题。
 
 ## Verification
 

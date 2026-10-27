@@ -63,7 +63,12 @@ export type OpsEventType =
   | 'reminder.created'
   | 'reminder.updated'
   | 'reminder.deleted'
-  | 'reminder.fired';
+  | 'reminder.fired'
+  // ---- 资源监控 (2026-10-27) ----
+  // 超阈值必须进事件流, 否则"什么时候开始吃满内存"只能靠人正好打开资源页才看得到,
+  // 而定时监督的价值恰恰在于人不在的时候也留痕.
+  | 'resource.cpu_high'
+  | 'resource.mem_high';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 

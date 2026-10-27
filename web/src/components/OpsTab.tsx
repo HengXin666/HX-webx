@@ -68,7 +68,7 @@ function fmtClock(ms: number): string {
 /** 事件级别 → 文字色（原来靠 class 选色，改成显式映射，判据不变） */
 function levelTone(level: OpsEventLevel): string {
   if (level === 'error') return 'font-bold text-destructive';
-  if (level === 'warn') return 'text-amber-400';
+  if (level === 'warn') return 'text-warning-fg';
   return 'text-muted-foreground';
 }
 
@@ -228,7 +228,7 @@ export function OpsTab({
         header: '窗口内崩溃',
         numeric: true,
         render: (i) => (
-          <span className={i.crashCountInWindow > 0 ? 'font-bold text-amber-400' : undefined}>
+          <span className={i.crashCountInWindow > 0 ? 'font-bold text-warning-fg' : undefined}>
             {i.crashCountInWindow}
           </span>
         ),
@@ -296,9 +296,9 @@ export function OpsTab({
           <div className="min-w-0 flex-1">
             <CardTitle>运维总览</CardTitle>
             <CardDescription className="mt-1 leading-relaxed">
-              看护每 {Math.round((ops?.intervalMs ?? 5000) / 1000)}s 巡检一次：服务异常退出会**自动重启**；
-              1 分钟内连崩 3 次则**熔断**并暂停重启（冷却后允许一次干净重试），
-              短时间内接连熔断则**自动停用看护**并落盘警告。
+              看护每 {Math.round((ops?.intervalMs ?? 5000) / 1000)}s 巡检一次: 服务异常退出会 自动重启;
+              1 分钟内连崩 3 次则 熔断 并暂停重启 (冷却后允许一次干净重试),
+              短时间内接连熔断则 自动停用看护 并落盘警告.
             </CardDescription>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -322,7 +322,7 @@ export function OpsTab({
           </StatGrid>
 
           {ops && !ops.enabled && (
-            <div className="mt-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[12.5px] text-amber-200">
+            <div className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-fg">
               崩溃看护已被环境变量关闭（HX_WEBX_WATCHDOG=false）——此页只读，不会自动重启任何服务。
             </div>
           )}
@@ -335,7 +335,7 @@ export function OpsTab({
             </div>
           )}
           {notify?.available && (
-            <div className="mt-3 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[12.5px] text-emerald-200">
+            <div className="mt-3 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-[12.5px] text-success-fg">
               桌面通知通道可用（来源进程 <code className="text-foreground/90">{notify.source}</code>）。崩溃与熔断会直接弹系统通知。
             </div>
           )}
@@ -353,7 +353,7 @@ export function OpsTab({
           <div className="min-w-0 flex-1">
             <CardTitle>崩溃看护</CardTitle>
             <CardDescription className="mt-1 leading-relaxed">
-              只有**面板启动过**的服务会被看护（手起的服务面板不碰）。
+              只有面板启动过的服务会被看护 (手起的服务面板不碰).
               用户手动「停止」的服务永不回拉 —— 停就是停。
             </CardDescription>
           </div>
@@ -442,7 +442,7 @@ export function OpsTab({
                   className={cn(
                     'grid cursor-pointer grid-cols-[72px_44px_52px_1fr] items-baseline gap-2 border-b border-border/60 px-2.5 py-1.5 text-[12.5px] transition-colors last:border-b-0 hover:bg-accent/40',
                     e.level === 'error' && 'border-l-2 border-l-destructive bg-destructive/[0.045]',
-                    e.level === 'warn' && 'border-l-2 border-l-amber-500/70',
+                    e.level === 'warn' && 'border-l-2 border-l-warning/70',
                   )}
                   onClick={() => setOpenDetail(openDetail === e.id ? null : e.id)}
                 >

@@ -330,7 +330,9 @@ export type OpsEventType =
   | 'notify.skipped'
   | 'notify.unavailable'
   | 'notify.failed'
-  | 'autostart.run';
+  | 'autostart.run'
+  | 'resource.cpu_high'
+  | 'resource.mem_high';
 
 export interface OpsEvent {
   id: number;
@@ -437,4 +439,24 @@ export interface ReminderInput {
  * 横向 Tab 栏已被侧栏（Shell.tsx）取代, 但**类型仍是共享契约**
  * （App 持有当前页、Shell 负责渲染导航）, 所以留在 types 里而不是随手删掉。
  */
-export type PanelTab = 'overview' | 'groups' | 'all' | 'autostart' | 'reminders' | 'ops';
+export type PanelTab =
+  | 'overview'
+  | 'groups'
+  | 'all'
+  | 'autostart'
+  | 'reminders'
+  | 'resources'
+  | 'ops';
+
+// ---- 资源监控 (2026-10-27) ----
+// 类型定义在 resourceTypes.ts (本文件已到 500 行上限, 且那套是数值序列而非离散结构).
+// 这里转发导出, 调用方仍然只 import '../types' 一处.
+export type {
+  ResourceAlert,
+  ResourceAlertKind,
+  ResourceRow,
+  ResourceServiceHistory,
+  ResourceSnapshot,
+  ResourceSystemPoint,
+  ResourcesResponse,
+} from './resourceTypes';

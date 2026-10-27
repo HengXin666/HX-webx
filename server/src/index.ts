@@ -22,6 +22,8 @@ import { createIconRouter } from './routes/icons.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createCredentialRouter } from './routes/credentials.js';
 import { createReminderRouter } from './routes/reminders.js';
+import { ResourceMonitor, RESOURCE_SAMPLE_MS } from './resources.js';
+import { createResourceRouter } from './routes/resources.js';
 import { openBrowser } from './processUtils.js';
 import { detectHostContext } from './launcher.js';
 import { Auth } from './auth.js';
@@ -103,6 +105,28 @@ const icons = new IconCache();
 // 通知通道复用 notifier(桌面会话探测/限流/去重都在里面), 不另建一套。
 const reminders = new ReminderEngine({ dataDir: DATA_DIR, notifier, host: control.host, events });
 
+// 定时资源监控 (2026-10-27 用户要求"定时监督内存, cpu 占用")。
+// 装配位置在 watchdog 之后: 它是**观测方**, 不参与任何启停判定 ——
+// 资源高不是崩溃, 把它接进看护会造出"因为内存高所以重启"这种没人要过的行为。
+// 告警走事件流 (resource.cpu_high / resource.mem_high), 与崩溃告警同一个察看面。
+const resources = new ResourceMonitor({
+  dataDir: DATA_DIR,
+  registry,
+  runtime,
+  onAlert: (alert) => {
+    const isMem = alert.kind === 'mem';
+    events.append({
+      level: 'warn',
+      type: isMem ? 'resource.mem_high' : 'resource.cpu_high',
+      service: alert.name,
+      message: isMem
+        ? `${alert.name} 常驻内存 ${Math.round(alert.value / 1024 / 1024)}MB, 超过告警阈值 ${Math.round(alert.threshold / 1024 / 1024)}MB`
+        : `${alert.name} CPU 占用 ${alert.value}%, 超过告警阈值 ${alert.threshold}%`,
+      detail: { kind: alert.kind, value: alert.value, threshold: alert.threshold },
+    });
+  },
+});
+
 // 服务组自启动编排：服务端被系统/容器拉起来之后，把标了 autostart 的组也带起来。
 // 它**不负责**让服务端自己开机自启（那是 compose restart policy / systemd 的事，
 // 见 autostart.ts 文件头）；这里只做"起来之后顺带拉服务"这一段。
@@ -144,6 +168,9 @@ app.use('/api', createGroupRouter({ groups, registry, health, groupControl, auto
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
 app.use('/api', createOpsRouter({ events, watchdog, notifier, registry }));
+
+// ---- 资源监控：定时采样的内存 / CPU 曲线与告警 ----
+app.use('/api', createResourceRouter({ resources, registry, runtime }));
 
 // ---- 统一认证的配置面: 各服务的代填凭据 (永不回显明文, 见其文件头) ----
 app.use('/api/credentials', createCredentialRouter(credentials, registry, broker));
@@ -304,6 +331,12 @@ app.listen(PORT, () => {
   const notify = notifier.availability();
   console.log(
     `  桌面通知:  ${notify.available ? `可用（来源进程 ${notify.source}）` : `不可用 — ${notify.reason}`}`,
+  );
+  // 资源采样与看护同一时点起: 面板先可用, 再看后台在采什么
+  const res1 = resources.start();
+  console.log(
+    `  资源监控:  ${res1.enabled ? '已启用' : '已关闭 (HX_WEBX_RESOURCES=false)'}` +
+      `, 采样 ${RESOURCE_SAMPLE_MS / 1000}s, 已有样本 ${res1.samples} 个`,
   );
   // 自启在 listen 之后才开始（见 scheduleAutostart 的说明）
   scheduleAutostart();

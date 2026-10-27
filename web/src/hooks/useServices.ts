@@ -12,6 +12,8 @@ import type {
   OpsWatchdogItem,
   OpsWatchdogResponse,
   PortQueryResult,
+  ResourceServiceHistory,
+  ResourcesResponse,
   RegisterRequest,
   ServiceGroupView,
   ServiceView,
@@ -85,6 +87,15 @@ export interface UseServicesResult {
   runWatchdog: () => Promise<{ acted: number }>;
   /** 运维：发一条测试通知 */
   testNotify: () => Promise<{ ok: boolean; source?: string }>;
+  /** 资源：当前值 + 系统曲线 + 逐服务表 (资源页自己按采样间隔轮询) */
+  resources: ResourcesResponse | null;
+  fetchResources: () => Promise<ResourcesResponse>;
+  /** 资源：某个服务的时间序列 */
+  fetchServiceResources: (name: string) => Promise<ResourceServiceHistory>;
+  /** 资源：立即采一轮 */
+  sampleResources: () => Promise<void>;
+  /** 资源：清空历史 */
+  resetResources: () => Promise<void>;
 }
 
 export function useServices(): UseServicesResult {
@@ -93,6 +104,7 @@ export function useServices(): UseServicesResult {
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
   const [ops, setOps] = useState<OpsWatchdogResponse | null>(null);
+  const [resources, setResources] = useState<ResourcesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -312,6 +324,32 @@ export function useServices(): UseServicesResult {
     });
   }, []);
 
+  /**
+   * 资源数据走**自己的节奏**, 不进 refresh 的 3s 全家桶.
+   *
+   * 资源页只在打开时轮询; 折进 refresh 会让每一屏都每 3s 拉一份几百点的曲线
+   * (1200 个样本 x 两条线), 而那些屏根本不画图.
+   */
+  const fetchResources = useCallback(async () => {
+    const data = await request<ResourcesResponse>('/api/ops/resources');
+    setResources(data);
+    return data;
+  }, []);
+
+  const fetchServiceResources = useCallback(async (name: string) => {
+    return request<ResourceServiceHistory>(`/api/ops/resources/${encodeURIComponent(name)}`);
+  }, []);
+
+  const sampleResources = useCallback(async () => {
+    await request<unknown>('/api/ops/resources/tick', { method: 'POST', body: JSON.stringify({}) });
+    await fetchResources();
+  }, [fetchResources]);
+
+  const resetResources = useCallback(async () => {
+    await request<unknown>('/api/ops/resources/reset', { method: 'POST', body: JSON.stringify({}) });
+    await fetchResources();
+  }, [fetchResources]);
+
   return {
     services,
     groups,
@@ -338,5 +376,10 @@ export function useServices(): UseServicesResult {
     toggleWatchdog,
     runWatchdog,
     testNotify,
+    resources,
+    fetchResources,
+    fetchServiceResources,
+    sampleResources,
+    resetResources,
   };
 }

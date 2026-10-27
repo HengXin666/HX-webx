@@ -17,8 +17,18 @@
 @import '@hx/ui/styles.css';
 @plugin '@iconify/tailwind4';
 
-/* HX-UI 库源码 —— 类名的真正来源 */
-@source '../../../HXLoLis/components/HX-UI/src';
+/* HX-UI 库源码 —— 类名的真正来源.
+ *
+ * 路径是**相对本文件所在目录** (web/src/) 解析的, 不是相对仓库根:
+ *   web/src/../../../        = /home/hx/Loli/code/AI      <- 错的, 那里没有 HXLoLis
+ *   web/src/../../../../     = /home/hx/Loli/code         <- 对的
+ * 少一级的后果不是构建失败, 而是**库里的类名一个都不生成**: 组件渲染出来,
+ * 但 EmptyState 的图标尺寸 / DataTable 的粘性表头 / StateDot 的 sr-only 全丢,
+ * 而控制台零报错. 实拍证据: ServiceCard 头部把 "最近检查失败" 的读屏文本
+ * 直接显示成了可见文字 (sr-only 没生成), 卡片被撑成竖排.
+ * 与 package.json 的 file: 依赖、web/tsconfig.json 的 paths 是同一份相对路径,
+ * 但那两处以 web/ 为基准 (少一层), 所以那边本来就是对的 —— 只有这里要四层. */
+@source '../../../../HXLoLis/components/HX-UI/src';
 /* 本项目源码 */
 @source './';
 
@@ -78,6 +88,15 @@
  * （「移出组」复用上面的 close-circle-linear） */
 @source inline('icon-[solar--alt-arrow-up-linear]');
 @source inline('icon-[solar--alt-arrow-down-linear]');
+/* 资源监控页 (2026-10-27): CPU / 内存 / 告警 / 趋势 */
+@source inline('icon-[solar--cpu-bolt-linear]');
+@source inline('icon-[solar--cpu-linear]');
+@source inline('icon-[solar--database-linear]');
+@source inline('icon-[solar--graph-up-linear]');
+@source inline('icon-[solar--graph-down-linear]');
+@source inline('icon-[solar--fire-linear]');
+@source inline('icon-[solar--target-linear]');
+@source inline('icon-[solar--widget-2-linear]');
 
 html,
 body,
@@ -92,6 +111,7 @@ body {
 
 /* 服务卡片网格: 用 Tailwind 的响应式列数表达, 不再手写 media query */
 @source inline('grid-cols-[repeat(auto-fill,minmax(310px,1fr))]');
+@source inline('grid-cols-[repeat(auto-fill,minmax(330px,1fr))]');
 
 /*
  * 迁移期临时保留: 尚未迁到 HX-UI 的组件仍用旧的自定义 class。
@@ -99,4 +119,4 @@ body {
  * class 只定义在 styles.css 里, 而入口已改成 index.css。
  * 迁移完成后删掉下面这行并删掉 styles.css（见 App 的迁移进度）。
  */
-@import './styles.css';
+/* styles.css 已删除 (2026-10-27): 全部组件迁到 HX-UI */

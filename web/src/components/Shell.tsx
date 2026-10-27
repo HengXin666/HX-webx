@@ -29,6 +29,7 @@ const NAV: Array<{ id: PanelTab; label: string; icon: string; group: string }> =
   { id: 'groups', label: '分组视图', icon: 'icon-[solar--layers-linear]', group: '服务' },
   { id: 'autostart', label: '自启动', icon: 'icon-[solar--refresh-linear]', group: '服务' },
   { id: 'reminders', label: '定时提醒', icon: 'icon-[solar--bell-ring-linear]', group: '本机' },
+  { id: 'resources', label: '资源监控', icon: 'icon-[solar--cpu-bolt-linear]', group: '本机' },
   { id: 'ops', label: '运维', icon: 'icon-[solar--heart-pulse-linear]', group: '本机' },
 ];
 
@@ -133,7 +134,7 @@ export function Shell({
           <div className="shrink-0 border-t border-border/40 px-3 py-2">
             {/* 面板底部的运行时信息。原来的顶部 Header 有 4 个数字
                 (服务/在线/分组/自启) + 运行时长; 侧栏已经承载了前三个,
-                这里补回**运行时长**与**开机自启组数** —— 重构时容易把这类
+                这里补回运行时长与开机自启组数 —— 重构时容易把这类
                 "只是搬个位置"的信息整块弄丢, 所以显式保留。 */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground/70">
               <span title="服务端已运行时长">{uptimeLabel ?? '—'}</span>

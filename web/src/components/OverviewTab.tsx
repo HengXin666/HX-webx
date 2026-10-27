@@ -94,8 +94,8 @@ export function OverviewTab({
   const headlineTone: 'error' | 'warn' | 'ok' = errors.length > 0 ? 'error' : warns.length > 0 ? 'warn' : 'ok';
   const headlineColor: Record<'error' | 'warn' | 'ok', string> = {
     error: 'text-destructive',
-    warn: 'text-amber-400',
-    ok: 'text-emerald-400',
+    warn: 'text-warning-fg',
+    ok: 'text-success-fg',
   };
 
   return (
@@ -105,8 +105,8 @@ export function OverviewTab({
         className={cn(
           'flex items-baseline gap-3.5 rounded-xl border px-4 py-3.5',
           headlineTone === 'error' && 'border-destructive/45 bg-gradient-to-b from-destructive/10 to-card/40',
-          headlineTone === 'warn' && 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-card/40',
-          headlineTone === 'ok' && 'border-emerald-500/35 bg-gradient-to-b from-emerald-500/10 to-card/40',
+          headlineTone === 'warn' && 'border-warning/40 bg-gradient-to-b from-warning/10 to-card/40',
+          headlineTone === 'ok' && 'border-success/40 bg-gradient-to-b from-success/10 to-card/40',
         )}
       >
         <div className={cn('text-xl font-bold tracking-wide', headlineColor[headlineTone])}>{headline}</div>
@@ -131,7 +131,7 @@ export function OverviewTab({
           <div className="min-w-0 flex-1">
             <CardTitle>服务总况</CardTitle>
             <CardDescription className="mt-1 leading-relaxed">
-              互斥分层（五个数相加 = 注册总数）。「正在自愈」= 崩了但看护马上会拉起，**不需要你动手**；
+              互斥分层 (五个数相加 = 注册总数). 「正在自愈」= 崩了但看护马上会拉起, 不需要你动手;
               「已退出」= 没有任何机制会救它。
             </CardDescription>
           </div>
@@ -149,7 +149,7 @@ export function OverviewTab({
             role="img"
             aria-label="服务健康分布"
           >
-            <span className="block bg-emerald-500" style={{ flexGrow: health.online || 0.001 }} title={`运行中 ${health.online}`} />
+            <span className="block bg-success" style={{ flexGrow: health.online || 0.001 }} title={`运行中 ${health.online}`} />
             <span className="block bg-primary" style={{ flexGrow: health.healing || 0.001 }} title={`正在自愈 ${health.healing}`} />
             <span className="block bg-destructive" style={{ flexGrow: health.dead || 0.001 }} title={`已退出 ${health.dead}`} />
             <span className="block bg-muted-foreground/35" style={{ flexGrow: health.idle || 0.001 }} title={`已停止 ${health.idle}`} />
@@ -164,7 +164,7 @@ export function OverviewTab({
           <div className="min-w-0 flex-1">
             <CardTitle>需要处理</CardTitle>
             <CardDescription className="mt-1 leading-relaxed">
-              只列**看护救不了**的事。用户主动停掉的服务、以及看护正在自愈的服务都不在这里 ——
+              只列看护救不了的事. 用户主动停掉的服务, 以及看护正在自愈的服务都不在这里 ——
               否则这份清单会永远有十条，然后被无视。
             </CardDescription>
           </div>
@@ -177,7 +177,7 @@ export function OverviewTab({
         <CardContent>
           {attention.length === 0 ? (
             <div className="py-5 text-center">
-              <div className="text-[15px] font-semibold text-emerald-400">没有需要你处理的事</div>
+              <div className="text-[15px] font-semibold text-success-fg">没有需要你处理的事</div>
               <div className="mt-1.5 text-[12.5px] text-muted-foreground">
                 看护纳管 {ops?.stats.watched ?? 0} 个服务，异常退出会自动重启；
                 详细历史见「运维」页的事件流。
@@ -191,14 +191,14 @@ export function OverviewTab({
                   className={cn(
                     'flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 px-3 py-2.5',
                     item.level === 'error' && 'border-destructive/40 bg-destructive/[0.06]',
-                    item.level === 'warn' && 'border-amber-500/35 bg-amber-500/[0.05]',
+                    item.level === 'warn' && 'border-warning/40 bg-warning/[0.07]',
                   )}
                 >
                   <span
                     className={cn(
                       'mt-1.5 size-2 shrink-0 rounded-full',
                       item.level === 'error' && 'bg-destructive',
-                      item.level === 'warn' && 'bg-amber-500',
+                      item.level === 'warn' && 'bg-warning',
                       item.level === 'info' && 'bg-muted-foreground',
                     )}
                     aria-hidden="true"
@@ -270,7 +270,7 @@ export function OverviewTab({
                     type="button"
                     className={cn(
                       'flex items-center gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2 text-left text-[12.5px] transition-colors hover:border-border/80 hover:bg-accent/40',
-                      tone === 'ok' && 'border-l-[3px] border-l-emerald-500',
+                      tone === 'ok' && 'border-l-[3px] border-l-success',
                       tone === 'heal' && 'border-l-[3px] border-l-primary',
                       tone === 'dead' && 'border-l-[3px] border-l-destructive bg-destructive/[0.05]',
                       tone === 'idle' && 'border-l-[3px] border-l-muted-foreground/30',

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { cn, StateDot } from '@hx/ui';
 import type { ServiceView } from '../types';
 
 /** 失败后的重试节奏（ms）：服务刚起来时图标端点可能还没就绪，别让占位字母一直挂着 */
@@ -55,7 +56,11 @@ export function ServiceIcon({
 
   if (gaveUp) {
     return (
-      <span className="svc-icon svc-icon-fallback" style={style} title={`${svc.name}（未发现图标）`}>
+      <span
+        className="grid shrink-0 select-none place-items-center border border-transparent bg-gradient-to-br from-primary to-link text-[15px] font-bold text-white"
+        style={style}
+        title={`${svc.name}（未发现图标）`}
+      >
         {svc.name.slice(0, 1).toUpperCase()}
       </span>
     );
@@ -63,7 +68,7 @@ export function ServiceIcon({
 
   return (
     <img
-      className="svc-icon"
+      className="block shrink-0 border border-border bg-card object-contain"
       style={style}
       src={`/api/services/${encodeURIComponent(svc.name)}/icon?v=${svc.updatedAt}&r=${nonce}`}
       alt=""
@@ -81,15 +86,30 @@ export function ServiceIcon({
   );
 }
 
-/** 图标 + 右下角在线状态点（卡片头部的组合件） */
+/**
+ * 图标 + 右下角在线状态点（卡片头部的组合件）.
+ *
+ * 状态点用库的 StateDot: 它把读屏文本一起给齐了 (圆点对读屏用户等于零信息),
+ * 而手写一个彩色 span 在无障碍树里什么都不表示. 三档映射:
+ *   在线 -> ok / 最近检查失败 -> warn / 离线 -> idle
+ */
 export function ServiceIconWithStatus({ svc, size = 38 }: { svc: ServiceView; size?: number }) {
-  const dotCls = svc.online ? 'dot-online' : svc.failCount > 0 ? 'dot-flaky' : 'dot-offline';
+  const tone = svc.online ? 'ok' : svc.failCount > 0 ? 'warn' : 'idle';
+  const label = svc.online ? '在线' : svc.failCount > 0 ? '最近检查失败' : '离线/未知';
   return (
-    <span className="svc-icon-wrap" style={{ width: size, height: size }}>
+    <span
+      className="relative inline-block shrink-0"
+      style={{ width: size, height: size }}
+      title={label}
+    >
       <ServiceIcon svc={svc} size={size} />
-      <span
-        className={`status-overlay dot-overlay ${dotCls}`}
-        title={svc.online ? '在线' : svc.failCount > 0 ? '最近检查失败' : '离线/未知'}
+      <StateDot
+        tone={tone}
+        label={label}
+        className={cn(
+          'absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-background',
+          svc.online && 'animate-pulse',
+        )}
       />
     </span>
   );

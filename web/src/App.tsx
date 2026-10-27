@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Input } from '@hx/ui';
+import { Button, EmptyState } from '@hx/ui';
 import { useServices } from './hooks/useServices';
 import { useAuth } from './hooks/useAuth';
 import { useToast } from './hooks/useToast';
 import { LoginPage } from './components/LoginPage';
 import { Shell } from './components/Shell';
+import { ServiceToolbar, toolbarVisible } from './components/ServiceToolbar';
 import { RemindersTab } from './components/RemindersTab';
-import { RegisterModal, toFormValues } from './components/RegisterModal';
+import { PanelDialogs } from './components/PanelDialogs';
 import { PortCheckPanel } from './components/PortCheckPanel';
-import { LogModal } from './components/LogModal';
 import { GroupCard } from './components/GroupCard';
-import { GroupModal } from './components/GroupModal';
 import { AutostartTab } from './components/AutostartTab';
 import { OpsTab } from './components/OpsTab';
+import { ResourcesPage } from './components/ResourcesPage';
 import type { PanelTab } from './types';
 import { OverviewTab } from './components/OverviewTab';
 import { computeAttention, countByLevel, type AttentionTarget } from './attention';
@@ -72,6 +72,11 @@ export default function App() {
     toggleWatchdog,
     runWatchdog,
     testNotify,
+    resources,
+    fetchResources,
+    fetchServiceResources,
+    sampleResources,
+    resetResources,
   } = useServices();
   // 全部「点了会做事」的动作收在一个 hook 里（见 useServiceActions 的文件头说明）
   const {
@@ -97,7 +102,8 @@ export default function App() {
     checkPort,
   } = useServiceActions({ services, groups, info, autostart, ops, loading, error, refresh,
     register, update, unregister, kill, start, stop, logs, queryPort, saveGroup, deleteGroup,
-    startGroup, stopGroup, runAutostart, fetchEvents, toggleWatchdog, runWatchdog, testNotify });
+    startGroup, stopGroup, runAutostart, fetchEvents, toggleWatchdog, runWatchdog, testNotify,
+    resources, fetchResources, fetchServiceResources, sampleResources, resetResources });
 
   const [showRegister, setShowRegister] = useState(false);
   /**
@@ -270,66 +276,20 @@ export default function App() {
             「端口查询 / 新建服务组 / AI 提示词 / 注册服务」都是动作式入口,
             摆在「提醒」页上会让那一屏看起来像"服务管理页多了一块" ——
             而提醒跟服务管理没有关系 (截图实证, 2026-10-05)。 */}
-        {(activeTab === 'overview' || activeTab === 'groups' || activeTab === 'all') && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-4 py-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            {searchable && (
-              <Input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="按名称 / 端口 / 描述搜索…"
-                spellCheck={false}
-                className="h-8 w-56"
-              />
-            )}
-            <Button
-              variant={showPortPanel ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => setShowPortPanel((v) => !v)}
-            >
-              端口查询
-            </Button>
-            {/* 入口永远可见（只要有服务可编）：只在 hasGroups 时显示会形成一个死角 ——
-                一个组都没有的时候，分组视图和「新建服务组」占位卡都还没出现，
-                用户就没有任何地方能创建第一个组了。 */}
-            {services.length > 0 && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setGroupEdit({ open: true, group: null })}
-                title="把几个服务编成一组，一键一起起停"
-              >
-                新建服务组
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              title="复制一段给 AI 的接入提示词"
-              onClick={() => void copyText(AI_PROMPT)}
-            >
-              AI 提示词
-            </Button>
-            {managedRunning > 0 && (
-              <span className="text-xs text-muted-foreground" title="由面板启动且当前在运行的服务数">
-                面板托管运行中: {managedRunning}
-              </span>
-            )}
-            {info && info.launchEnabled === false && (
-              <span className="text-xs text-amber-400" title="KILL_ENABLED=false 时启动/停止一并禁用">
-                启动/停止已禁用（KILL_ENABLED=false）
-              </span>
-            )}
-            {info && info.execMode === 'unavailable' && (
-              <span className="text-xs text-amber-400" title={info.execReason}>
-                无法启动(环境不支持)
-              </span>
-            )}
-          </div>
-          <Button variant="primary" onClick={() => setShowRegister(true)}>
-            注册服务
-          </Button>
-        </div>
+        {toolbarVisible(activeTab) && (
+          <ServiceToolbar
+            searchable={searchable}
+            filter={filter}
+            onFilter={setFilter}
+            showPortPanel={showPortPanel}
+            onTogglePortPanel={() => setShowPortPanel((v) => !v)}
+            canCreateGroup={services.length > 0}
+            onCreateGroup={() => setGroupEdit({ open: true, group: null })}
+            onCopyAiPrompt={() => void copyText(AI_PROMPT)}
+            managedRunning={managedRunning}
+            info={info}
+            onRegister={() => setShowRegister(true)}
+          />
         )}
 
         {showPortPanel && (
@@ -341,16 +301,19 @@ export default function App() {
           />
         )}
 
-        {loading && services.length === 0 && (
-          <div className="empty-state">加载中…</div>
-        )}
+        {loading && services.length === 0 && <EmptyState kind="loading" text="加载中…" />}
 
         {!loading && error && services.length === 0 && (
-          <div className="empty-state">
-            <div className="empty-title">无法连接 HX-Webx 服务端</div>
-            <div className="empty-sub">{error}</div>
-            <button className="btn btn-primary" onClick={() => void refresh()}>重试</button>
-          </div>
+          <EmptyState
+            kind="error"
+            text="无法连接 HX-Webx 服务端"
+            hint={error}
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                重试
+              </Button>
+            }
+          />
         )}
 
         {activeTab === 'overview' && (
@@ -386,6 +349,21 @@ export default function App() {
           <RemindersTab onToast={(text, kind) => toast.push(kind ?? 'info', text)} />
         )}
 
+        {activeTab === 'resources' && (
+          <ResourcesPage
+            data={resources}
+            fetchResources={fetchResources}
+            fetchServiceResources={fetchServiceResources}
+            sampleResources={sampleResources}
+            resetResources={resetResources}
+            onOpenServiceLogs={(name) => {
+              setTab('all');
+              setFilter(name);
+              setLogName(name);
+            }}
+          />
+        )}
+
         {activeTab === 'ops' && (
           <OpsTab
             ops={ops}
@@ -404,14 +382,14 @@ export default function App() {
         )}
 
         {!loading && !error && activeTab === 'groups' && filteredGroups.length === 0 && (
-          <div className="empty-state">
-            <div className="empty-title">没有匹配的服务组</div>
-            <div className="empty-sub">换个关键词，或切到「全部服务」看单个服务</div>
-          </div>
+          <EmptyState
+            text="没有匹配的服务组"
+            hint="换个关键词, 或切到「全部服务」看单个服务"
+          />
         )}
 
         {activeTab === 'groups' && (
-          <div className="group-grid">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(330px,1fr))] gap-4 p-4">
             {filteredGroups.map((g) => (
               <GroupCard
                 key={g.name}
@@ -430,13 +408,16 @@ export default function App() {
               />
             ))}
             <button
-              className="group-card group-add-card"
+              type="button"
+              className="flex min-h-[150px] flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-transparent p-4 text-center text-muted-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-foreground"
               onClick={() => setGroupEdit({ open: true, group: null })}
               title="新建一个服务组"
             >
-              <span className="group-add-plus">＋</span>
-              <span className="group-add-text">新建服务组</span>
-              <span className="group-add-hint">把要一起起停的服务（比如前端 + 后端）编成一组</span>
+              <span className="icon-[solar--add-circle-linear] size-6 text-primary" />
+              <span className="text-[13.5px] font-semibold">新建服务组</span>
+              <span className="text-[11.5px] text-muted-foreground">
+                把要一起起停的服务 (比如前端 + 后端) 编成一组
+              </span>
             </button>
           </div>
         )}
@@ -465,43 +446,22 @@ export default function App() {
         )}
       </Shell>
 
-      <RegisterModal
-        open={showRegister}
-        onClose={() => setShowRegister(false)}
-        onSubmit={doRegister}
-        onCheckPort={checkPort}
+      <PanelDialogs
+        showRegister={showRegister}
+        onCloseRegister={() => setShowRegister(false)}
+        register={doRegister}
+        checkPort={checkPort}
+        logSvc={logSvc}
+        onCloseLogs={() => setLogName(null)}
+        logs={logs}
+        editSvc={editSvc}
+        onCloseEdit={() => setEditName(null)}
+        update={doUpdate}
+        groupEdit={groupEdit}
+        onCloseGroup={() => setGroupEdit({ open: false, group: null })}
+        services={services}
+        saveGroup={doSaveGroup}
       />
-
-      {logSvc && <LogModal svc={logSvc} onClose={() => setLogName(null)} onFetch={logs} />}
-
-      {/* 编辑弹窗：复用注册弹窗（同一套字段与校验），差别只有 initial 预填 + 注册名只读。
-          key 用服务名 —— 换一项编辑时强制重挂载，避免上一项的输入残留
-          （与下面 GroupModal 用 key 重置表单是同一手法）。
-          onCheckPort 传了 editSvc.name 作为排除项：编辑一个正在运行的服务时，
-          端口占用者就是它自己，不排除的话弹窗会把它报成"端口已被占用"。 */}
-      {editSvc && (
-        <RegisterModal
-          key={`edit-${editSvc.name}`}
-          open
-          initial={toFormValues(editSvc)}
-          onClose={() => setEditName(null)}
-          onSubmit={doRegister}
-          onEdit={(req) => doUpdate(editSvc.name, req)}
-          onCheckPort={(port) => checkPort(port, editSvc.name)}
-        />
-      )}
-
-      {/* key 用来重置表单：换一个组编辑时组件重新挂载，不必在内部同步 props */}
-      {groupEdit.open && (
-        <GroupModal
-          key={groupEdit.group?.name ?? '__new__'}
-          open={groupEdit.open}
-          group={groupEdit.group}
-          services={services}
-          onClose={() => setGroupEdit({ open: false, group: null })}
-          onSubmit={doSaveGroup}
-        />
-      )}
     </>
   );
 }

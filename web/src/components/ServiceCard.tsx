@@ -33,9 +33,9 @@ interface StatusDotProps {
  */
 export function StatusDot({ online, failCount }: StatusDotProps) {
  const tone = online
- ? 'bg-emerald-500 text-emerald-500'
+ ? 'bg-success text-success'
  : failCount > 0
- ? 'bg-amber-500 text-amber-500'
+ ? 'bg-warning text-warning'
  : 'bg-muted-foreground/60 text-muted-foreground/60';
  return (
  <span className="relative inline-block size-2.5 shrink-0" aria-hidden="true">
@@ -235,16 +235,16 @@ export function ServiceCard({
  <div className="flex w-full flex-wrap items-center justify-end gap-2">
  {confirm === 'terminate' && (
  <>
- <span className="mr-auto text-xs text-amber-400">优雅终止 (SIGTERM)？</span>
- <Button size="sm" variant="outline" className="border-amber-500/35 text-amber-400" onClick={onTerminate}>
+ <span className="mr-auto text-xs text-warning-fg">优雅终止 (SIGTERM)？</span>
+ <Button size="sm" variant="outline" className="border-warning/40 text-warning-fg" onClick={onTerminate}>
  确认终止
  </Button>
  </>
  )}
  {confirm === 'stop' && (
  <>
- <span className="mr-auto text-xs text-amber-400">停止面板启动的进程组？</span>
- <Button size="sm" variant="outline" className="border-amber-500/35 text-amber-400" onClick={onStop}>
+ <span className="mr-auto text-xs text-warning-fg">停止面板启动的进程组？</span>
+ <Button size="sm" variant="outline" className="border-warning/40 text-warning-fg" onClick={onStop}>
  确认停止
  </Button>
  </>
@@ -252,12 +252,12 @@ export function ServiceCard({
  {confirm === 'kill' && (
  <>
  {/* 2026-10-11 语义修正（用户明确否定旧文案）：
- kill = **只杀进程**，注册项保留。此前这里写的是"并移除注册"，
+ kill = 只杀进程, 注册项保留。此前这里写的是"并移除注册"，
  对应的后端行为也确实会摘掉注册项 —— 用户点「杀死」看到元素从列表消失，
  与"杀掉进程"的直觉不符。现在两个动作彻底分开：
  · 杀死 -> 按端口杀进程，卡片留下、显示「已停止」；
  · 移除 -> DELETE /api/services/:name，才从注册表删掉（也不杀进程）。 */}
- <span className="mr-auto text-xs text-amber-400">
+ <span className="mr-auto text-xs text-warning-fg">
  强制杀死 (SIGKILL)？进程会被杀掉，注册项保留
  </span>
  <Button size="sm" variant="destructive" onClick={onKill}>
@@ -267,8 +267,8 @@ export function ServiceCard({
  )}
  {confirm === 'unregister' && (
  <>
- <span className="mr-auto text-xs text-amber-400">仅从列表移除（不杀进程）？</span>
- <Button size="sm" variant="outline" className="border-amber-500/35 text-amber-400" onClick={onUnregister}>
+ <span className="mr-auto text-xs text-warning-fg">仅从列表移除（不杀进程）？</span>
+ <Button size="sm" variant="outline" className="border-warning/40 text-warning-fg" onClick={onUnregister}>
  确认移除
  </Button>
  </>
@@ -326,7 +326,7 @@ export function ServiceCard({
  <div className="flex shrink-0 gap-1.5">
  {/* 「打开」= 直连地址 (用户 2026-10-05: 默认就该打开服务自己的 URL,
  而不是面板替它做的 /proxy/ 映射 —— 映射只是拿不到直连时的兜底)。
- 卡片头只放**非破坏性动作**(打开 / 代理 / 编辑); 复制下沉到下面两个地址行,
+ 卡片头只放非破坏性动作 (打开 / 代理 / 编辑); 复制下沉到下面两个地址行,
  每个地址各带一个 —— 否则同一地址会有两处复制入口。
  编辑放在这里而不是 footer: footer 是"会动进程"的动作区(启动/停止/移除/终止/杀死),
  混进去会让人以为点「编辑」会重启服务。 */}

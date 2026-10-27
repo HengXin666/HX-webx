@@ -14,7 +14,8 @@
   "dependencies": {
     "@hx/ui": "file:../../../HXLoLis/components/HX-UI",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "recharts": "^3.10.1"
   },
   "devDependencies": {
     "@iconify-json/solar": "^1.2.13",

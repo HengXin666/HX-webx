@@ -102,7 +102,7 @@ export function LogModal({
               {(data.size / 1024).toFixed(1)} KB · {lineCount} 行
             </span>
           )}
-          {data?.truncated && <span className="text-[11.5px] text-amber-400">仅显示末尾部分</span>}
+          {data?.truncated && <span className="text-[11.5px] text-warning-fg">仅显示末尾部分</span>}
           <Button size="xs" variant="outline" className="ml-auto" onClick={() => void load()}>
             刷新
           </Button>

@@ -31,6 +31,7 @@ const PATH_OF: Record<PanelTab, string> = {
   groups: 'groups',
   autostart: 'autostart',
   reminders: 'reminders',
+  resources: 'resources',
   ops: 'ops',
 };
 
