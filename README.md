@@ -253,6 +253,7 @@ HX-webx/
 │       ├── supervisor.ts   # 看护判定：崩溃窗口 / 熔断 / 退避 / 自动停用
 │       ├── watchdog.ts     # 看护循环与埋点（判定与动作在这里汇合）
 │       ├── resources.ts    # 资源采样：/proc 直读内存与 CPU，环形历史 + 阈值告警
+│       ├── traffic.ts      # 网络流量：ss -tin 按 socket 取收发字节，按进程树聚合
 │       ├── processUtils.ts # 端口查进程 / kill / 健康检查 / 开浏览器
 │       └── routes/
 │           ├── api.ts      # /api 注册发现与生命周期接口
@@ -298,7 +299,7 @@ HX-webx/
 | POST | `/api/ops/watchdog/:name` | 开关某个服务的崩溃看护（`{enabled}`） |
 | POST | `/api/ops/watchdog/tick` | 立即巡检一轮（不等下一个 5s 周期） |
 | POST | `/api/ops/notify/test` | 发一条测试通知（真实 DBus 调用，结果落事件流） |
-| GET | `/api/ops/resources` | **资源监控总览**（当前值 + 系统曲线 + 逐服务表 + 告警；`?limit` 控制曲线点数） |
+| GET | `/api/ops/resources` | **资源监控总览**（当前值 + 系统曲线 + 逐服务表含上下行流量 + 告警；`?limit` 控制曲线点数） |
 | GET | `/api/ops/resources/:name` | 单个服务的资源曲线与峰值 |
 | POST | `/api/ops/resources/tick` | 立即采一轮（不等下一个采样周期） |
 | POST | `/api/ops/resources/reset` | 清空历史样本与告警（不动注册表与运行态） |
@@ -325,4 +326,10 @@ HX-webx/
   只采面板托管且在跑的服务；最近一小时留成环形历史，常驻内存超 1.5GB 或 CPU 超 90%
   会写一条 `resource.mem_high` / `resource.cpu_high` 进事件流（同类告警 10 分钟内只写一次）。
   决策见 `.agents/notes/implemented/feature/2026-10-27-resource-monitor.md`。
+- **网络流量**：每 3 秒跑一次 `ss -tinp`（实测 17ms），按 socket 的 `bytes_sent` /
+  `bytes_received` 取收发量，再按**服务整棵进程树**的 pid 聚合，与上一次求差得速率。
+  只能这样做：`/proc/<pid>/net/dev` 是**网络命名空间级**的，容器里 15 个服务会读到
+  同一份整机数字（实测确认）。仅覆盖 TCP（UDP 在内核里没有按 socket 的字节计数器）。
+  容器需要 `iproute2`，缺了流量列显示"不可用"而不是 0。
+  决策见 `.agents/notes/implemented/feature/2026-10-28-network-traffic-and-render-loop.md`。
 - **安全边界**：默认绑定 `localhost`，仅本机访问；killing 由本机用户权限决定。

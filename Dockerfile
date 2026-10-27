@@ -74,7 +74,10 @@ FROM node:22-alpine AS runtime
 # util-linux + util-linux-misc: 提供真正的 nsenter / setpriv。
 #   面板「启动」要在【宿主】命名空间里跑命令（见 server/src/launcher.ts），
 #   容器里没有它们就只能靠 busybox 的简陋实现，缺了会明确报 unavailable 而不是静默失败。
-RUN apk add --no-cache lsof psmisc util-linux util-linux-misc
+# iproute2: 提供 ss。流量监控**只能**从 ss -tin 拿每个 socket 的 bytes_sent/bytes_received
+#   （见 server/src/traffic.ts 文件头：/proc/<pid>/net/dev 是命名空间级的，
+#   容器里 15 个服务会读到同一份整机数字）。缺了它流量列显示"不可用"而不是 0。
+RUN apk add --no-cache lsof psmisc util-linux util-linux-misc iproute2
 WORKDIR /app
 
 ENV NODE_ENV=production \

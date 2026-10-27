@@ -6,6 +6,11 @@
  * **数据形状不同** —— 前面几套都是离散结构, 这一套是数值序列.
  *
  * 阈值不在这里复制: 服务端下发 thresholds, 前端只渲染.
+ *
+ * 流量的单位约定 (2026-10-28):
+ *   ResourceRow 里的 rxBps / txBps 是**字节/秒** (表格要精确值);
+ *   曲线点里的 rxKBs / txKBs 是**KB/秒** (画图时把量程压到几十~几千, Y 轴好看).
+ * 两种单位并存是刻意的, 别混用.
  */
 
 export type ResourceAlertKind = 'cpu' | 'mem';
@@ -25,10 +30,21 @@ export interface ResourceSnapshot {
   sysMemTotal: number;
   sysCpuPercent: number | null;
   loadAverage: number | null;
+  /** 流量统计是否可用 (容器缺 iproute2 时为 false) */
+  trafficAvailable: boolean;
+  trafficReason?: string;
   monitored: number;
   services: Record<
     string,
-    { memBytes: number | null; cpuPercent: number | null; alive: boolean; processes: number }
+    {
+      memBytes: number | null;
+      cpuPercent: number | null;
+      alive: boolean;
+      processes: number;
+      rxBps: number | null;
+      txBps: number | null;
+      sockets: number;
+    }
   >;
 }
 
@@ -38,6 +54,10 @@ export interface ResourceSystemPoint {
   memPercent: number;
   loadAverage: number | null;
   monitored: number;
+  /** 所有被监控服务的接收速率之和 (KB/s); 流量不可用时 null */
+  rxKBs: number | null;
+  /** 发送速率之和 (KB/s) */
+  txKBs: number | null;
 }
 
 export interface ResourceRow {
@@ -49,6 +69,12 @@ export interface ResourceRow {
   processes: number | null;
   memMB: number | null;
   cpuPercent: number | null;
+  /** 接收速率 (字节/秒); 首个样本或流量不可用时 null */
+  rxBps: number | null;
+  /** 发送速率 (字节/秒) */
+  txBps: number | null;
+  /** 参与统计的 TCP socket 数 */
+  sockets: number | null;
   memRatio: number | null;
 }
 
@@ -59,6 +85,8 @@ export interface ResourcesResponse {
   samples: number;
   latestAt: number | null;
   system: ResourceSnapshot | null;
+  trafficAvailable: boolean;
+  trafficReason?: string;
   systemHistory: ResourceSystemPoint[];
   services: ResourceRow[];
   alerts: ResourceAlert[];
@@ -66,8 +94,22 @@ export interface ResourcesResponse {
 
 export interface ResourceServiceHistory {
   name: string;
-  points: Array<{ at: number; memMB: number | null; cpuPercent: number | null }>;
+  points: Array<{
+    at: number;
+    memMB: number | null;
+    cpuPercent: number | null;
+    rxKBs: number | null;
+    txKBs: number | null;
+  }>;
   peakMemMB: number | null;
   peakCpuPercent: number | null;
-  latest: { at: number; memMB: number | null; cpuPercent: number | null } | null;
+  peakRxKBs: number | null;
+  peakTxKBs: number | null;
+  latest: {
+    at: number;
+    memMB: number | null;
+    cpuPercent: number | null;
+    rxKBs: number | null;
+    txKBs: number | null;
+  } | null;
 }

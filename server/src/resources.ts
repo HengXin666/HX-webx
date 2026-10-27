@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
+import { rateBetween, scanTraffic, type TrafficScan } from './traffic.js';
 
 /** 采样间隔. 3s 与健康检查同频, 一小时 1200 个样本 */
 export const RESOURCE_SAMPLE_MS = 3_000;
@@ -61,6 +62,12 @@ export interface ServiceSample {
   alive: boolean;
   /** 这个服务占了多少个进程 (整棵树的大小, 面板上能看出 有没有 fork 出一堆子进程) */
   processes: number;
+  /** 接收速率 (字节/秒). 首个样本或流量不可用时为 null */
+  rxBps: number | null;
+  /** 发送速率 (字节/秒). 首个样本或流量不可用时为 null */
+  txBps: number | null;
+  /** 参与统计的 TCP socket 数 (0 = 这个服务没有对外连接) */
+  sockets: number;
 }
 
 /** 一个 tick 的完整快照 */
@@ -73,6 +80,10 @@ export interface ResourceSnapshot {
   sysCpuPercent: number | null;
   /** 系统 load average (1 分钟) */
   loadAverage: number | null;
+  /** 流量统计是否可用 (缺 ss 时为 false, 面板显示"不可用"而不是一排 0) */
+  trafficAvailable: boolean;
+  /** 不可用的原因 */
+  trafficReason?: string;
   /** 面板托管且当前在跑的服务数 */
   monitored: number;
   /** 注册名 -> 采样. 只含本 tick 取到 PID 的服务 */
@@ -91,11 +102,25 @@ export interface ResourceAlert {
 export interface ResourceHistory {
   name: string;
   /** 环形时间轴上的点, 只保留有值的位置 */
-  points: Array<{ at: number; memMB: number | null; cpuPercent: number | null }>;
+  points: Array<{
+    at: number;
+    memMB: number | null;
+    cpuPercent: number | null;
+    rxKBs: number | null;
+    txKBs: number | null;
+  }>;
   peakMemMB: number | null;
   peakCpuPercent: number | null;
+  peakRxKBs: number | null;
+  peakTxKBs: number | null;
   /** 最近一个样本 (当前值) */
-  latest: { at: number; memMB: number | null; cpuPercent: number | null } | null;
+  latest: {
+    at: number;
+    memMB: number | null;
+    cpuPercent: number | null;
+    rxKBs: number | null;
+    txKBs: number | null;
+  } | null;
 }
 
 interface FileShape {
@@ -106,7 +131,14 @@ interface FileShape {
   snapshots: ResourceSnapshot[];
 }
 
-const FILE_VERSION = 1;
+/**
+ * 落盘格式版本. 加字段时**必须**加它 —— 旧样本缺新字段会让 `!== null` 判断误判
+ * (undefined !== null), 进而把 NaN 算进峰值, 而 NaN 经 JSON 变成 null:
+ * 症状是"有数据但峰值显示 —", 且没有任何报错.
+ *
+ * v2 (2026-10-28): ServiceSample 增加 rxBps / txBps / sockets.
+ */
+const FILE_VERSION = 2;
 
 /** 读一个进程的 RSS 字节数; 进程不在或读不到返回 null */
 function readRssBytes(pid: number): number | null {
@@ -262,6 +294,11 @@ export class ResourceMonitor {
   /** 上一次采样: 用于 CPU 差分. 服务侧按 PID 记, 系统侧只记总量 */
   private prevSys: { at: number; total: number; idle: number } | null = null;
   private prevProc = new Map<number, { at: number; ticks: number }>();
+  /** 上一次的流量累计值: 服务名 -> { at, rx, tx }. 速率靠差分 */
+  private prevTraffic = new Map<string, { at: number; rx: number; tx: number }>();
+  /** 最近一次流量扫描是否可用 (面板头部据此提示) */
+  private trafficAvailable = true;
+  private trafficReason: string | undefined;
   /** (服务名 + 告警类型) -> 上次告警时刻 */
   private lastAlertAt = new Map<string, number>();
   private readonly enabled: boolean;
@@ -344,7 +381,7 @@ export class ResourceMonitor {
     this.ticking = true;
     try {
       const at = Date.now();
-      const snapshot = this.sample(at);
+      const snapshot = await this.sample(at);
       this.ring.push(snapshot);
       if (this.ring.length > RESOURCE_RING_MAX) {
         this.ring.splice(0, this.ring.length - RESOURCE_RING_MAX);
@@ -356,8 +393,15 @@ export class ResourceMonitor {
     }
   }
 
-  /** 一次完整采样. 纯读 /proc, 不发网络请求 */
-  private sample(at: number): ResourceSnapshot {
+  /**
+   * 一次完整采样.
+   *
+   * 内存与 CPU 是纯 /proc 读 (微秒级); 流量需要一次 `ss -tinp` 子进程调用
+   * (实测 17ms). 后者异步跑, 但因为 tick 本身就是 async, 不必再拆成两段 ——
+   * 唯一的约束是**不能让它失败拖垮整轮**: scanTraffic 内部已把所有异常
+   * 收成 available=false, 这里只负责把"不可用"如实带出去.
+   */
+  private async sample(at: number): Promise<ResourceSnapshot> {
     const cpu = readSystemCpu();
     let sysCpuPercent: number | null = null;
     if (cpu && this.prevSys) {
@@ -371,6 +415,14 @@ export class ResourceMonitor {
     const services: Record<string, ServiceSample> = {};
     const livePids = new Set<number>();
     let monitored = 0;
+
+    // 流量是**整机一份**的扫描结果 (ss 一次列出所有 socket), 各服务按 pid 从里面取自己那份.
+    // 放在循环之前: 一次 ss 调用覆盖全部服务, 而不是每个服务跑一次 (17ms x 15 = 255ms).
+    const traffic: TrafficScan = await scanTraffic();
+    this.trafficAvailable = traffic.available;
+    this.trafficReason = traffic.reason;
+    /** 本轮见过的服务名, 用来清理已消失的差分基准 */
+    const liveNames = new Set<string>();
 
     for (const svc of this.deps.registry.list()) {
       const run = this.deps.runtime.get(svc.name);
@@ -397,12 +449,42 @@ export class ResourceMonitor {
       }
       if (ticks !== null) this.prevProc.set(pid, { at: at, ticks });
       else this.prevProc.delete(pid);
-      services[svc.name] = { memBytes, cpuPercent, alive: memBytes !== null, processes: tree.length };
+
+      // 流量: 把整棵树里每个 pid 的 socket 收发量加起来.
+      // 为什么按树而不是只看根: 连接开在真正的服务进程上, 根只是 nsenter.
+      liveNames.add(svc.name);
+      let rxBytes = 0;
+      let txBytes = 0;
+      let sockets = 0;
+      for (const p of tree) {
+        const t = traffic.byPid.get(p);
+        if (!t) continue;
+        rxBytes += t.rxBytes;
+        txBytes += t.txBytes;
+        sockets += t.sockets;
+      }
+      const prevT = this.prevTraffic.get(svc.name);
+      const rxBps = traffic.available ? rateBetween(prevT?.rx, rxBytes, at - (prevT?.at ?? at)) : null;
+      const txBps = traffic.available ? rateBetween(prevT?.tx, txBytes, at - (prevT?.at ?? at)) : null;
+      if (traffic.available) this.prevTraffic.set(svc.name, { at, rx: rxBytes, tx: txBytes });
+
+      services[svc.name] = {
+        memBytes,
+        cpuPercent,
+        alive: memBytes !== null,
+        processes: tree.length,
+        rxBps,
+        txBps,
+        sockets,
+      };
       this.checkAlert(at, svc.name, memBytes, cpuPercent);
     }
     // 已消失的 PID 从差分表里删掉, 否则长期运行会越积越多
     for (const pid of [...this.prevProc.keys()]) {
       if (!livePids.has(pid)) this.prevProc.delete(pid);
+    }
+    for (const name of [...this.prevTraffic.keys()]) {
+      if (!liveNames.has(name)) this.prevTraffic.delete(name);
     }
 
     return {
@@ -411,6 +493,8 @@ export class ResourceMonitor {
       sysMemTotal: mem?.total ?? 0,
       sysCpuPercent,
       loadAverage: readLoadAverage(),
+      trafficAvailable: traffic.available,
+      trafficReason: traffic.reason,
       monitored,
       services,
     };
@@ -434,6 +518,11 @@ export class ResourceMonitor {
     }
   }
 
+  /** 已积累的样本数 (面板据此判断曲线还没攒够, 不必把整份历史取出来数) */
+  sampleCount(): number {
+    return this.ring.length;
+  }
+
   /** 最新一轮快照 (面板当前值用) */
   latest(): ResourceSnapshot | null {
     return this.ring.length > 0 ? (this.ring[this.ring.length - 1] ?? null) : null;
@@ -449,14 +538,36 @@ export class ResourceMonitor {
     memPercent: number;
     loadAverage: number | null;
     monitored: number;
+    rxKBs: number | null;
+    txKBs: number | null;
   }> {
-    return this.ring.slice(-Math.max(1, limit)).map((s) => ({
-      at: s.at,
-      cpuPercent: s.sysCpuPercent,
-      memPercent: s.sysMemTotal > 0 ? Math.round((s.sysMemUsed / s.sysMemTotal) * 1000) / 10 : 0,
-      loadAverage: s.loadAverage,
-      monitored: s.monitored,
-    }));
+    return this.ring.slice(-Math.max(1, limit)).map((s) => {
+      // 系统级流量 = 所有被监控服务的和. 它不是"整机流量":
+      // 容器里那些不在注册表里的进程 (mihomo / ssh 隧道) 不计入 ——
+      // 面板回答的是"我托管的东西占了多少", 不是"这台机器总共产了多少".
+      let rx = 0;
+      let tx = 0;
+      let known = false;
+      for (const sample of Object.values(s.services)) {
+        if (sample.rxBps !== null) {
+          rx += sample.rxBps;
+          known = true;
+        }
+        if (sample.txBps !== null) {
+          tx += sample.txBps;
+          known = true;
+        }
+      }
+      return {
+        at: s.at,
+        cpuPercent: s.sysCpuPercent,
+        memPercent: s.sysMemTotal > 0 ? Math.round((s.sysMemUsed / s.sysMemTotal) * 1000) / 10 : 0,
+        loadAverage: s.loadAverage,
+        monitored: s.monitored,
+        rxKBs: known ? Math.round(rx / 1024) : null,
+        txKBs: known ? Math.round(tx / 1024) : null,
+      };
+    });
   }
 
   /** 某个服务的曲线与峰值 (资源页选中一个服务时拉) */
@@ -464,19 +575,35 @@ export class ResourceMonitor {
     const points: ResourceHistory['points'] = [];
     let peakMem = 0;
     let peakCpu = 0;
+    let peakRx = 0;
+    let peakTx = 0;
     for (const s of this.ring.slice(-Math.max(1, limit))) {
       const sample = s.services[name];
       if (!sample) continue;
-      const memMB = sample.memBytes === null ? null : Math.round(sample.memBytes / 1024 / 1024);
-      if (memMB !== null) peakMem = Math.max(peakMem, memMB);
-      if (sample.cpuPercent !== null) peakCpu = Math.max(peakCpu, sample.cpuPercent);
-      points.push({ at: s.at, memMB, cpuPercent: sample.cpuPercent });
+      // 全部用 `!= null` 而不是 `!== null`: 落盘的旧样本可能**缺字段**
+      // (resources.json 是跨版本复用的). undefined !== null 为 true, 会走进
+      // Math.max(0, undefined) = NaN, 而 NaN 经 JSON 序列化变成 null ——
+      // 表现为"明明有数据, 峰值却是 —", 且没有任何报错.
+      const memMB = sample.memBytes == null ? null : Math.round(sample.memBytes / 1024 / 1024);
+      if (memMB != null) peakMem = Math.max(peakMem, memMB);
+      if (sample.cpuPercent != null) peakCpu = Math.max(peakCpu, sample.cpuPercent);
+      if (sample.rxBps != null) peakRx = Math.max(peakRx, sample.rxBps);
+      if (sample.txBps != null) peakTx = Math.max(peakTx, sample.txBps);
+      points.push({
+        at: s.at,
+        memMB,
+        cpuPercent: sample.cpuPercent ?? null,
+        rxKBs: sample.rxBps == null ? null : Math.round(sample.rxBps / 1024),
+        txKBs: sample.txBps == null ? null : Math.round(sample.txBps / 1024),
+      });
     }
     return {
       name,
       points,
       peakMemMB: points.length > 0 ? peakMem : null,
       peakCpuPercent: points.length > 0 ? peakCpu : null,
+      peakRxKBs: points.length > 0 ? peakRx : null,
+      peakTxKBs: points.length > 0 ? peakTx : null,
       latest: points.length > 0 ? (points[points.length - 1] ?? null) : null,
     };
   }

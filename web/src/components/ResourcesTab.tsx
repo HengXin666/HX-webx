@@ -42,6 +42,17 @@ function fmtClock(at: number): string {
   return new Date(at).toLocaleTimeString('zh-CN', { hour12: false });
 }
 
+/**
+ * 速率格式化: 字节/秒 -> 人话. 流量与内存的量级差两个数量级, 不能共用一个函数
+ * (内存永远在 MB 以上, 而一个空闲服务的流量是个位数的 KB).
+ */
+function fmtRate(bytesPerSec: number | null): string {
+  if (bytesPerSec === null) return '—';
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1024 ** 2) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / 1024 ** 2).toFixed(2)} MB/s`;
+}
+
 function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0';
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -54,6 +65,8 @@ interface ChartPoint extends Record<string, unknown> {
   label: string;
   cpu: number | null;
   mem: number | null;
+  rx: number | null;
+  tx: number | null;
 }
 
 export function ResourcesTab({
@@ -61,6 +74,7 @@ export function ResourcesTab({
   loading,
   error,
   onRefresh,
+  onRetry,
   onSample,
   onReset,
   onSelectService,
@@ -70,7 +84,10 @@ export function ResourcesTab({
   data: ResourcesResponse | null;
   loading: boolean;
   error: string | null;
+  /** 轮询用: 只取数, 不动 loading (每轮 setLoading 会成为渲染循环的燃料) */
   onRefresh: () => Promise<void>;
+  /** 手动触发用: 会置 loading, 供"重试"这类显式动作 */
+  onRetry: () => Promise<void>;
   onSample: () => Promise<void>;
   onReset: () => Promise<void>;
   onSelectService: (name: string) => Promise<ResourceServiceHistory>;
@@ -84,12 +101,30 @@ export function ResourcesTab({
 
   const intervalMs = data?.intervalMs ?? 3000;
 
-  // 首帧必须主动拉一次: 只挂轮询会让页面在第一个间隔里显示全 0,
-  // 而那些 0 会被读成"系统很闲"而不是"还没取到".
+  /**
+   * 轮询. 三个约束缺一不可 (2026-10-28 实测: 少了任一条都会把主线程打到 99%):
+   *
+   *  1. `onRefresh` 必须是稳定引用 (由 ResourcesPage 用 useCallback 保证).
+   *     内联箭头函数会让本 effect 每次都重新订阅.
+   *  2. `onRefresh` 只取数, **不碰 loading**. 早先它在 effect 里同步 setLoading(true),
+   *     而 setLoading 触发渲染 -> 渲染产生新的 onRefresh -> effect 重跑 -> 无限自激.
+   *  3. 只在**页面可见**时轮询. 切走之后继续每 3s 拉一次几百点的曲线是纯浪费,
+   *     而用户看不到的那些请求在 DevTools 里还会把 Network 面板刷满.
+   */
   useEffect(() => {
-    void onRefresh();
-    const t = setInterval(() => void onRefresh(), Math.max(intervalMs, 1000));
-    return () => clearInterval(t);
+    let alive = true;
+    const pull = () => {
+      if (!alive || document.visibilityState !== 'visible') return;
+      void onRefresh();
+    };
+    pull();
+    const t = setInterval(pull, Math.max(intervalMs, 1000));
+    document.addEventListener('visibilitychange', pull);
+    return () => {
+      alive = false;
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', pull);
+    };
   }, [onRefresh, intervalMs]);
 
   const doAction = async (key: string, fn: () => Promise<void>, ok: string) => {
@@ -124,6 +159,8 @@ export function ResourcesTab({
         label: fmtClock(p.at),
         cpu: p.cpuPercent,
         mem: p.memPercent,
+        rx: p.rxKBs,
+        tx: p.txKBs,
       })),
     [data],
   );
@@ -134,9 +171,14 @@ export function ResourcesTab({
         label: fmtClock(p.at),
         cpu: p.cpuPercent,
         mem: p.memMB,
+        rx: p.rxKBs,
+        tx: p.txKBs,
       })),
     [history],
   );
+
+  /** 系统级流量曲线只在流量可用且有值时才画 (否则是一排 null 的空图) */
+  const hasTraffic = data?.trafficAvailable !== false;
 
   const rows = useMemo(() => {
     const list = [...(data?.services ?? [])];
@@ -221,6 +263,30 @@ export function ResourcesTab({
           ),
       },
       {
+        key: 'rxBps',
+        header: '下行',
+        numeric: true,
+        render: (r) =>
+          r.rxBps === null ? (
+            <span className="text-muted-foreground" title="首个样本需要一次差分, 下一个采样点才有值">
+              —
+            </span>
+          ) : (
+            <span className={cn(r.rxBps > 1024 * 1024 && 'font-semibold text-link')}>{fmtRate(r.rxBps)}</span>
+          ),
+      },
+      {
+        key: 'txBps',
+        header: '上行',
+        numeric: true,
+        render: (r) =>
+          r.txBps === null ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <span className={cn(r.txBps > 1024 * 1024 && 'font-semibold text-link')}>{fmtRate(r.txBps)}</span>
+          ),
+      },
+      {
         key: 'memRatio',
         header: '内存水位',
         width: '160px',
@@ -236,6 +302,16 @@ export function ResourcesTab({
               tone={r.memRatio >= 1 ? 'destructive' : r.memRatio >= 0.75 ? 'warning' : 'primary'}
             />
           ),
+      },
+      {
+        key: 'sockets',
+        header: '连接',
+        numeric: true,
+        render: (r) => (
+          <span className="text-muted-foreground" title="参与流量统计的 TCP 连接数">
+            {r.sockets ?? '—'}
+          </span>
+        ),
       },
       {
         key: 'logs',
@@ -258,7 +334,7 @@ export function ResourcesTab({
           text="读不到资源数据"
           hint={error}
           action={
-            <Button size="sm" variant="outline" onClick={() => void onRefresh()}>
+            <Button size="sm" variant="outline" onClick={() => void onRetry()}>
               重试
             </Button>
           }
@@ -326,6 +402,12 @@ export function ResourcesTab({
               资源监控已被环境变量关闭 (HX_WEBX_RESOURCES=false), 此页只显示已落盘的历史样本。
             </div>
           )}
+          {data && !data.trafficAvailable && (
+            <div className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-fg">
+              流量统计不可用: {data.trafficReason ?? '未知原因'}。内存与 CPU 不受影响;
+              容器缺 iproute2 时补上 `ss` 即可 (见 Dockerfile)。
+            </div>
+          )}
           {feedback && (
             <div className="mt-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] text-foreground">
               {feedback}
@@ -339,6 +421,8 @@ export function ResourcesTab({
           <CardTitle>系统曲线</CardTitle>
           <CardDescription className="mt-1 leading-relaxed">
             内存按 "总量减可用" 算, 不把页缓存当成已用; CPU 是全部核心的平均值。
+            曲线按 CPU 与内存 (% 轴) 和流量 (KB/s 轴) 分开画 —— 量纲不同的两条线
+            挤在一根轴上, 其中一条必然被压成贴底的直线, 那不是 "它很稳", 只是 "它数量级小"。
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -350,7 +434,7 @@ export function ResourcesTab({
               hint={`曲线需要至少两个采样点, 每 ${Math.round(intervalMs / 1000)}s 一个。`}
             />
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               <HxAreaChart
                 data={systemPoints}
                 xKey="label"
@@ -361,6 +445,23 @@ export function ResourcesTab({
                   { dataKey: 'mem', name: '内存 %' },
                 ]}
               />
+              {hasTraffic && (
+                <div>
+                  <div className="mb-1 text-[11.5px] text-muted-foreground">
+                    流量 (KB/s, 所有被监控服务之和; 仅 TCP)
+                  </div>
+                  <HxAreaChart
+                    data={systemPoints}
+                    xKey="label"
+                    height={160}
+                    animation={{ disabled: true }}
+                    series={[
+                      { dataKey: 'rx', name: '下行 KB/s' },
+                      { dataKey: 'tx', name: '上行 KB/s' },
+                    ]}
+                  />
+                </div>
+              )}
             </div>
           )}
         </CardContent>
@@ -406,7 +507,9 @@ export function ResourcesTab({
             <div className="min-w-0 flex-1">
               <CardTitle>{selected} 的曲线</CardTitle>
               <CardDescription className="mt-1 leading-relaxed">
-                峰值内存 {history?.peakMemMB ?? '—'} MB, 峰值 CPU {history?.peakCpuPercent ?? '—'}%。
+                峰值内存 {history?.peakMemMB ?? '—'} MB, 峰值 CPU {history?.peakCpuPercent ?? '—'}%,
+                峰值下行 {fmtRate(history?.peakRxKBs == null ? null : history.peakRxKBs * 1024)},
+                峰值上行 {fmtRate(history?.peakTxKBs == null ? null : history.peakTxKBs * 1024)}。
               </CardDescription>
             </div>
             <Button size="xs" variant="outline" onClick={() => setSelected('')}>
@@ -441,6 +544,23 @@ export function ResourcesTab({
                     series={[{ dataKey: 'cpu', name: 'CPU %' }]}
                   />
                 </div>
+                {hasTraffic && (
+                  <div className="xl:col-span-2">
+                    <div className="mb-1 text-[11.5px] text-muted-foreground">
+                      流量 (KB/s, 仅 TCP; 该服务整棵进程树的连接之和)
+                    </div>
+                    <HxLineChart
+                      data={servicePoints}
+                      xKey="label"
+                      height={180}
+                      animation={{ disabled: true }}
+                      series={[
+                        { dataKey: 'rx', name: '下行 KB/s' },
+                        { dataKey: 'tx', name: '上行 KB/s' },
+                      ]}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </CardContent>

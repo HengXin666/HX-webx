@@ -47,6 +47,12 @@ export interface ResourceRow {
   processes: number | null;
   memMB: number | null;
   cpuPercent: number | null;
+  /** 接收速率 (字节/秒); 首个样本或流量不可用时 null */
+  rxBps: number | null;
+  /** 发送速率 (字节/秒) */
+  txBps: number | null;
+  /** 参与统计的 TCP socket 数 */
+  sockets: number | null;
   /** 最近一次采到内存的内存占该服务告警阈值的比例 (面板画进度条用) */
   memRatio: number | null;
 }
@@ -60,6 +66,9 @@ export interface ResourcesResponse {
   latestAt: number | null;
   /** 系统级当前值 */
   system: ResourceSnapshot | null;
+  /** 流量统计是否可用 (缺 iproute2 时 false, 面板显示 不可用 而不是一排 0) */
+  trafficAvailable: boolean;
+  trafficReason?: string;
   /** 系统级时间序列 (最近 limit 个样本) */
   systemHistory: Array<{
     at: number;
@@ -67,6 +76,8 @@ export interface ResourcesResponse {
     memPercent: number;
     loadAverage: number | null;
     monitored: number;
+    rxKBs: number | null;
+    txKBs: number | null;
   }>;
   /** 逐服务当前值, 按内存降序 (谁在吃内存一眼看出来) */
   services: ResourceRow[];
@@ -111,6 +122,9 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         processes: sample?.processes ?? null,
         memMB: memBytes === null ? null : Math.round(memBytes / 1024 / 1024),
         cpuPercent: sample?.cpuPercent ?? null,
+        rxBps: sample?.rxBps ?? null,
+        txBps: sample?.txBps ?? null,
+        sockets: sample?.sockets ?? null,
         memRatio: ratio(memBytes, MEM_ALERT_BYTES),
       });
     }
@@ -125,6 +139,9 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         processes: sample.processes ?? null,
         memMB: sample.memBytes === null ? null : Math.round(sample.memBytes / 1024 / 1024),
         cpuPercent: sample.cpuPercent,
+        rxBps: sample.rxBps,
+        txBps: sample.txBps,
+        sockets: sample.sockets,
         memRatio: ratio(sample.memBytes, MEM_ALERT_BYTES),
       });
     }
@@ -134,9 +151,12 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
       enabled: resources.running,
       intervalMs: resources.intervalMs ?? RESOURCE_SAMPLE_MS,
       thresholds: { cpuPercent: CPU_ALERT_PERCENT, memBytes: MEM_ALERT_BYTES },
-      samples: resources.latest() ? resources.systemHistory(1200).length : 0,
+      // 直接问样本数, 不构造一个 1200 元素的数组只为了取 length
+      samples: resources.sampleCount(),
       latestAt: latest?.at ?? null,
       system: latest,
+      trafficAvailable: latest?.trafficAvailable ?? true,
+      trafficReason: latest?.trafficReason,
       systemHistory: resources.systemHistory(limit),
       services: rows,
       alerts: resources.alerts(50),
