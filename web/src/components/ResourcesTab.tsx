@@ -170,9 +170,23 @@ export function ResourcesTab({
       },
       {
         key: 'pid',
-        header: 'PID',
+        header: '进程',
         numeric: true,
-        render: (r) => <span className="text-muted-foreground">{r.pid ?? '—'}</span>,
+        render: (r) => (
+          <span
+            className="text-muted-foreground"
+            title={
+              r.pid === null
+                ? '没有托管 PID'
+                : `根 PID ${r.pid} (面板拉起的 nsenter 包装进程), 连同其全部后代共 ${r.processes ?? '?'} 个`
+            }
+          >
+            {r.pid ?? '—'}
+            {r.processes !== null && r.processes > 1 && (
+              <span className="ml-1 text-[11px] text-muted-foreground/70">×{r.processes}</span>
+            )}
+          </span>
+        ),
       },
       {
         key: 'memMB',
@@ -357,7 +371,9 @@ export function ResourcesTab({
           <div className="min-w-0 flex-1">
             <CardTitle>逐服务当前值</CardTitle>
             <CardDescription className="mt-1 leading-relaxed">
-              点服务名看它的曲线。「未托管」是没有面板托管记录的服务, 拿不到可信 PID, 所以不采。
+              采的是整棵进程树 (面板拉起的根是 nsenter 包装进程, 真正的服务在它的子孙里),
+              所以「进程」列显示 根 PID x 总进程数。「未托管」是没有面板托管记录的服务,
+              拿不到可信 PID, 所以不采。
             </CardDescription>
           </div>
           <MotionSelect

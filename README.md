@@ -319,8 +319,10 @@ HX-webx/
 - **启动 / 停止语义**：启动走 `launcher.ts` 的宿主通道（容器内 `nsenter` + `setpriv` 降权），
   端口是就绪判据；停止只杀 `runtime.json` 里记的进程组。设计取舍与已否决的替代方案见
   `.agents/notes/implemented/feature/2026-09-14-panel-launch-services.md`。
-- **资源监控**：每 3 秒直读 `/proc`（容器 `pid: host`，看到的就是宿主进程表）采一次内存与 CPU，
-  只采面板托管且在跑的服务；最近一小时留成环形历史，常驻内存超 1.5GB 或 CPU 超 90% 会写一条
-  `resource.mem_high` / `resource.cpu_high` 进事件流（同类告警 10 分钟内只写一次）。
+- **资源监控**：每 3 秒直读 `/proc`（容器 `pid: host`，看到的就是宿主进程表）采一次内存与 CPU。
+  采的是**整棵进程树**而不是托管根 PID —— 面板拉起的根是 `nsenter` 包装进程（约 0.6MB），
+  真正的服务在它的子孙里；只读根会把每个服务都报成 0.6MB（实测差三个数量级）。
+  只采面板托管且在跑的服务；最近一小时留成环形历史，常驻内存超 1.5GB 或 CPU 超 90%
+  会写一条 `resource.mem_high` / `resource.cpu_high` 进事件流（同类告警 10 分钟内只写一次）。
   决策见 `.agents/notes/implemented/feature/2026-10-27-resource-monitor.md`。
 - **安全边界**：默认绑定 `localhost`，仅本机访问；killing 由本机用户权限决定。

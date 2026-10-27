@@ -46,6 +46,9 @@ export const MEM_ALERT_BYTES = 1_536 * 1024 * 1024;
 /** 同一个服务的同类告警最短间隔, 避免每 tick 一条把事件流刷满 */
 export const ALERT_COOLDOWN_MS = 10 * 60_000;
 
+/** 单次采样最多遍历多少个进程 (防御失控的 fork 树, 正常服务只有个位数) */
+export const MAX_TREE_NODES = 200;
+
 export type ResourceAlertKind = 'cpu' | 'mem';
 
 /** 一个服务在某一时刻的采样 */
@@ -56,6 +59,8 @@ export interface ServiceSample {
   cpuPercent: number | null;
   /** 是否取到了进程 */
   alive: boolean;
+  /** 这个服务占了多少个进程 (整棵树的大小, 面板上能看出 有没有 fork 出一堆子进程) */
+  processes: number;
 }
 
 /** 一个 tick 的完整快照 */
@@ -112,6 +117,73 @@ function readRssBytes(pid: number): number | null {
   } catch {
     return null;
   }
+}
+
+/** 读一个进程的直接子进程 PID 列表 (0 个也算正常) */
+function readChildren(pid: number): number[] {
+  try {
+    const raw = readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf-8').trim();
+    if (!raw) return [];
+    return raw
+      .split(/\s+/)
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 把一个进程连同它的全部后代收成一个 PID 集合 (广度优先).
+ *
+ * 为什么必须走整棵树而不是只看托管 PID: 面板拉起服务的命令是
+ * `nsenter -t 1 -m -p -i -u -n -- setpriv ... -- <真正的服务>`,
+ * 所以 runtime.json 里记的那个 PID 是 **nsenter 包装进程**, 它自己只占 600KB 左右,
+ * 真正的服务是它的孙进程. 只读根 PID 会得到"每个服务都只吃 0.6MB"这种
+ * 与事实相反的数字 —— 而它看起来完全像一份正常的采样.
+ *
+ * 上限 MAX_TREE_NODES 是防御性的: 环形结构在 /proc 里不可能出现, 但
+ * 一个失控的进程树 (反复 fork) 不能让一次采样把 CPU 吃满.
+ */
+export function collectProcessTree(rootPid: number): number[] {
+  const seen = new Set<number>([rootPid]);
+  const queue = [rootPid];
+  while (queue.length > 0 && seen.size < MAX_TREE_NODES) {
+    const pid = queue.shift()!;
+    for (const child of readChildren(pid)) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      queue.push(child);
+      if (seen.size >= MAX_TREE_NODES) break;
+    }
+  }
+  return [...seen];
+}
+
+/** 一棵进程树的 RSS 之和 (字节). 一个都读不到返回 null */
+function readTreeRss(pids: readonly number[]): number | null {
+  let total = 0;
+  let found = 0;
+  for (const pid of pids) {
+    const bytes = readRssBytes(pid);
+    if (bytes === null) continue;
+    total += bytes;
+    found += 1;
+  }
+  return found > 0 ? total : null;
+}
+
+/** 一棵进程树的累计 CPU tick 之和. 一个都读不到返回 null */
+function readTreeTicks(pids: readonly number[]): number | null {
+  let total = 0;
+  let found = 0;
+  for (const pid of pids) {
+    const ticks = readCpuTicks(pid);
+    if (ticks === null) continue;
+    total += ticks;
+    found += 1;
+  }
+  return found > 0 ? total : null;
 }
 
 /** 读一个进程的累计 CPU 时间 (用户态 + 内核态, 单位 tick) */
@@ -306,9 +378,12 @@ export class ResourceMonitor {
       if (run.daemonized) continue;
       monitored += 1;
       const pid = run.pid;
+      // 采的是**整棵进程树**而不是根 PID: 面板托管的根是 nsenter 包装进程,
+      // 真正的服务在它的孙进程里 (见 collectProcessTree 的说明).
+      const tree = collectProcessTree(pid);
       livePids.add(pid);
-      const memBytes = readRssBytes(pid);
-      const ticks = readCpuTicks(pid);
+      const memBytes = readTreeRss(tree);
+      const ticks = readTreeTicks(tree);
       let cpuPercent: number | null = null;
       const prev = this.prevProc.get(pid);
       if (ticks !== null && prev) {
@@ -322,7 +397,7 @@ export class ResourceMonitor {
       }
       if (ticks !== null) this.prevProc.set(pid, { at: at, ticks });
       else this.prevProc.delete(pid);
-      services[svc.name] = { memBytes, cpuPercent, alive: memBytes !== null };
+      services[svc.name] = { memBytes, cpuPercent, alive: memBytes !== null, processes: tree.length };
       this.checkAlert(at, svc.name, memBytes, cpuPercent);
     }
     // 已消失的 PID 从差分表里删掉, 否则长期运行会越积越多

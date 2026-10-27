@@ -26,7 +26,10 @@ export interface ResourceSnapshot {
   sysCpuPercent: number | null;
   loadAverage: number | null;
   monitored: number;
-  services: Record<string, { memBytes: number | null; cpuPercent: number | null; alive: boolean }>;
+  services: Record<
+    string,
+    { memBytes: number | null; cpuPercent: number | null; alive: boolean; processes: number }
+  >;
 }
 
 export interface ResourceSystemPoint {
@@ -40,7 +43,10 @@ export interface ResourceSystemPoint {
 export interface ResourceRow {
   name: string;
   monitored: boolean;
+  /** 托管根 PID (nsenter 包装进程, 不是真正服务的 PID) */
   pid: number | null;
+  /** 整棵进程树的进程数 */
+  processes: number | null;
   memMB: number | null;
   cpuPercent: number | null;
   memRatio: number | null;

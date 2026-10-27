@@ -41,7 +41,10 @@ export interface ResourceRow {
   name: string;
   /** 面板托管且当前在跑 (只有这类才会被采) */
   monitored: boolean;
+  /** 托管根 PID (面板拉起的 nsenter 包装进程, 不是真正服务的 PID) */
   pid: number | null;
+  /** 整棵进程树的进程数 (根 + 全部后代) */
+  processes: number | null;
   memMB: number | null;
   cpuPercent: number | null;
   /** 最近一次采到内存的内存占该服务告警阈值的比例 (面板画进度条用) */
@@ -105,6 +108,7 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         name: svc.name,
         monitored,
         pid: run?.pid ?? null,
+        processes: sample?.processes ?? null,
         memMB: memBytes === null ? null : Math.round(memBytes / 1024 / 1024),
         cpuPercent: sample?.cpuPercent ?? null,
         memRatio: ratio(memBytes, MEM_ALERT_BYTES),
@@ -118,6 +122,7 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         name,
         monitored: false,
         pid: null,
+        processes: sample.processes ?? null,
         memMB: sample.memBytes === null ? null : Math.round(sample.memBytes / 1024 / 1024),
         cpuPercent: sample.cpuPercent,
         memRatio: ratio(sample.memBytes, MEM_ALERT_BYTES),
