@@ -97,6 +97,13 @@ export class ServiceControl {
   /** 宿主执行通道（进程启动后不变） */
   readonly host: HostContext;
 
+  /**
+   * 正在启动中的服务名 —— start() 的单实例闸门（2026-10-11）。
+   * 存在的理由见 start() 顶部注释：面板启动与看护重启抢跑会起两个实例，
+   * 第二个必然 EADDRINUSE，被看护记成连崩后一路走到「看护自动停用」。
+   */
+  private starting = new Set<string>();
+
   constructor(
     private registry: Registry,
     private runtime: RuntimeStore,
@@ -211,6 +218,31 @@ export class ServiceControl {
    * 面板按钮与 API 直调是同一语义（都是人/脚本明确要求的启动）。
    */
   async start(svc: RegisteredService, opts: { via?: LaunchVia } = {}): Promise<LaunchResult> {
+    // 单实例闸门（2026-10-11）—— 修 gh-pool-api 那种「连崩」的自伤循环。
+    //
+    // 症状：面板「启动」与看护「自动重启」在 1s 内抢跑，各起一个实例；第二个
+    // bind 同一端口拿到 EADDRINUSE 立刻退出 -> 被看护记成一次崩溃 -> 60s 内 3 次
+    // -> 熔断 -> 冷却后重试 -> 再撞 -> **看护自动停用**。整个循环里服务其实一直是好的。
+    //
+    // 为什么下面那道「端口闸门」挡不住：它查的是**此刻谁占着端口**，而抢跑时
+    // 第一个实例还没 bind 完，端口是空的 —— 两个调用方都能通过。
+    // 进程内的 starting 集合才是真正的互斥：同一服务同一时刻只允许一次启动在飞。
+    //
+    // 注意这是**进程内**互斥，只覆盖「面板 + 看护」这对调用方（它们同进程）。
+    // 跨进程（用户自己在终端又跑一份 run-api.sh）挡不住，那属于服务自己的单实例守卫。
+    if (this.starting.has(svc.name)) {
+      throw new ServiceError(409, `服务 ${svc.name} 正在启动中（另一次启动尚未结束），请稍候`);
+    }
+    this.starting.add(svc.name);
+    try {
+      return await this.startImpl(svc, opts);
+    } finally {
+      this.starting.delete(svc.name);
+    }
+  }
+
+  /** 真正的启动逻辑；只允许经由 start() 调用（那里有单实例闸门） */
+  private async startImpl(svc: RegisteredService, opts: { via?: LaunchVia } = {}): Promise<LaunchResult> {
     const via = opts.via ?? 'panel';
     if (!this.opts.killEnabled) {
       throw new ServiceError(403, '服务端已禁用启动功能（KILL_ENABLED=false）');
@@ -371,6 +403,26 @@ export class ServiceControl {
       graceMs: signal === 'SIGKILL' ? 0 : 5000,
       force: signal === 'SIGKILL',
     });
+    // ⚠️ 只有**确认进程组真的没了**才写 stopped（2026-10-11 修）。
+    //
+    // 早先这里不看 result.ok 就无条件写 stopped，而 terminateGroup 在
+    // 「权限不足 / 进程僵死」时会明确返回 ok:false（见 launcher.ts）。于是面板
+    // 显示「已停止」、进程却仍在占端口 —— 而 start() 的 isAlive 闸门因为
+    // state 已不是 running 会放行，下一次启动必然 EADDRINUSE。
+    // 这正是用户报的「服务显示停止了，但那个东西还在」这一类现象的成因之一。
+    //
+    // 失败时如实写 failed（而不是 stopped），让面板显示红色、用户知道要人工介入。
+    if (!result.ok) {
+      this.runtime.patch(svc.name, { state: 'failed', exitAt: Date.now() });
+      this.opts.hooks?.onStopped(svc.name, signal, result.message);
+      return {
+        name: svc.name,
+        signal,
+        ok: false,
+        message: result.message,
+        killedPids: [target],
+      };
+    }
     this.runtime.patch(svc.name, {
       state: 'stopped',
       stopRequested: true,
@@ -410,6 +462,12 @@ export class ServiceControl {
     svc: RegisteredService,
     signal: 'SIGTERM' | 'SIGKILL',
   ): Promise<KillByPortResult> {
+    // 与 stop() 对称的守卫（2026-10-11）。早先只有路由层查 KILL_ENABLED，
+    // 业务层不查 —— 任何绕过路由的新调用方（CLI / AI / 内部）都能在禁用状态下杀进程，
+    // 与文件头「真正的动作在这里」的分层声明相矛盾。
+    if (!this.opts.killEnabled) {
+      throw new ServiceError(403, '服务端已禁用 kill 功能（KILL_ENABLED=false）');
+    }
     const procs = await findProcessOnPort(svc.port);
     const results: KillResult[] = [];
     for (const p of procs) {
@@ -437,19 +495,66 @@ export class ServiceControl {
 
     // 端口上没有进程也要往下走：托管记录可能仍声称在跑（服务早死了但没人对账），
     // 而"点杀死"这个动作本身就是用户的明确意图 —— 无论如何都该把状态放开。
+    //
+    // ⚠️ 但这里**不设 stopRequested**（2026-10-11 修）：端口上什么都没杀到，
+    // 不等于"用户要这个服务停着"。早先走 releaseRun() 会无条件写 stopRequested:true，
+    // 而它是 supervisor 的硬闸门 —— 用户点一次「杀死」（一个进程都没找到），
+    // 该服务的看护就**永久失效**，直到他再点一次「启动」。
+    // 这里只需要把陈旧的 running 记录对账成 stopped，用户意图那一位不动。
     if (procs.length === 0) {
+      const run = this.runtime.get(svc.name);
+      if (run) {
+        this.runtime.patch(svc.name, {
+          state: 'stopped',
+          pid: null,
+          pgid: null,
+          daemonized: false,
+          exitAt: Date.now(),
+        });
+      }
       return {
         ok: false,
         name: svc.name,
         signal,
         results,
-        released: this.releaseRun(svc.name),
+        released: Boolean(run),
         message: `未找到占用端口 ${svc.port} 的进程（服务可能已停止）`,
       };
     }
 
+    // 验尸（2026-10-11 修）：信号发出去了 ≠ 进程死了。
+    //
+    // `killProcess` 发完信号即返回，且把 ESRCH（进程已不存在）也当成功 ——
+    // 它只证明「信号被递送」，不证明「进程已退出」。对僵死进程或权限不足的情况，
+    // 早先代码会立刻 releaseRun() 写 state:stopped + stopRequested:true，
+    // 于是进程还在占端口，而 stopRequested 让看护**永久不再看护它**（打地鼠的反面：
+    // 用户以为杀掉了、看护也以为用户不想它活，两边都不管，端口被一个幽灵占着）。
+    //
+    // 给一小段宽限再复核：SIGTERM 需要时间走完清理，SIGKILL 几乎是立即的。
+    await new Promise((r) => setTimeout(r, signal === 'SIGKILL' ? 150 : 400));
+    const survivors: number[] = [];
+    for (const r of results) {
+      if (r.ok && isProcessAlive(r.pid)) survivors.push(r.pid);
+    }
+    if (survivors.length > 0) {
+      // 没杀干净：如实回报，**不动托管记录**（保持 running，看护仍在看护它，
+      // 用户可以在面板上再试一次或改用「停止」）。谎报 stopped 会制造幽灵占用。
+      return {
+        ok: false,
+        name: svc.name,
+        signal,
+        results,
+        released: false,
+        message: `已发送 ${signal}，但进程 ${survivors.join(', ')} 仍存活（权限不足或进程僵死），端口 ${svc.port} 可能仍被占用`,
+      };
+    }
+
     const released = this.releaseRun(svc.name);
-    this.opts.hooks?.onKilled(svc.name, signal, results.map((r) => r.pid), signal === 'SIGKILL');
+    // 第 4 参固定为 false（2026-10-11）：「杀死」只杀进程，**不再摘注册项**。
+    // 早先路由层在 SIGKILL 分支顺手 registry.unregister()，用户看到的是
+    // 「点杀死 -> 卡片直接从面板上消失」，而他要的是「进程被杀掉、卡片还在（显示已停止）」。
+    // 「从注册表移除」有它自己的动作：卡片上的「移除」-> DELETE /services/:name。
+    this.opts.hooks?.onKilled(svc.name, signal, results.map((r) => r.pid), false);
     return { ok: true, name: svc.name, signal, results, released };
   }
 

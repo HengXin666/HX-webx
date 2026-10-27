@@ -138,6 +138,18 @@ export interface RegisterRequest {
   critical?: boolean;
 }
 
+/**
+ * 编辑请求体（PUT /api/services/:name）。
+ *
+ * 与 RegisterRequest 的差别只有一个：**没有 name**。注册名是注册表主键
+ * （也是日志文件名与服务组的引用键），改它等于"删旧的 + 建新的"，
+ * 不该藏在一次编辑里 —— 所以它固定在 URL 上，体里不出现。
+ *
+ * 其余字段全部可选，语义是"整项替换"：没给的字段回默认（见服务端 buildServiceEntry）。
+ * 前端编辑弹窗本来就提交全量字段，所以这条规则在界面上无感。
+ */
+export type UpdateServiceRequest = Omit<RegisterRequest, 'name'>;
+
 /** 启动结果（POST /api/services/:name/start） */
 export interface LaunchResult {
   name: string;

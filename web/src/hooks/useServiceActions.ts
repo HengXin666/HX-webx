@@ -48,6 +48,25 @@ export function useServiceActions(api: UseServicesResult) {
     [api, toast],
   );
 
+  /**
+   * 编辑注册项（用户 2026-10-11：「服务页面无法编辑服务」）。
+   *
+   * 与 doRegister 分成两个动作而不是合成一个：注册是"新建一项"，
+   * 编辑是"改已有的一项"，两者失败后的处置完全不同（编辑失败时用户手上的
+   * 那项还在、只需重试；注册失败则什么都没建）。提示语也必须能区分。
+   */
+  const doUpdate = useCallback(
+    async (name: string, req: Parameters<typeof api.update>[1]) => {
+      const saved = await api.update(name, req);
+      toast.push(
+        'success',
+        `已保存 ${saved.name}`,
+        `${saved.protocol}://${saved.host}:${saved.port}${saved.healthPath ?? ''} · 进程未受影响`,
+      );
+    },
+    [api, toast],
+  );
+
   const doUnregister = useCallback(
     async (name: string) => {
       try {
@@ -76,13 +95,13 @@ export function useServiceActions(api: UseServicesResult) {
     async (name: string) => {
       try {
         await api.kill(name, 'SIGKILL');
-        // 2026-10-05：说清「注册项会被一并移除」。
-        // 早先只说"进程已被 SIGKILL 终止并从列表移除"，用户下次想启动时会发现
-        // 卡片已经不在了、只能重新登记 —— 那是意外而不是预期，提示里必须提前讲明。
+        // 用户 2026-10-11 纠正语义：kill = **只杀进程**，注册项保留、卡片不消失。
+        // 此前 SIGKILL 会连注册项一起摘掉，用户看到的是"这个元素从列表里没了"，
+        // 与「杀死进程」的直觉不符。要移除请用卡片上的「移除」（DELETE）。
         toast.push(
           'success',
           `已强制杀死 ${name}`,
-          '进程已被 SIGKILL 终止；注册项与服务组成员也已移除，再启动需重新登记该服务',
+          '进程已被 SIGKILL 终止；注册项已保留，卡片显示为「已停止」，可直接再点「启动」',
         );
       } catch (e) {
         toast.push('error', '杀死失败', (e as Error).message);
@@ -237,13 +256,22 @@ export function useServiceActions(api: UseServicesResult) {
     [api, toast],
   );
 
-  /** 端口占用检查（注册弹窗里用）：只在真被占用时给提示串 */
+  /**
+   * 端口占用检查（注册 / 编辑弹窗共用）：只在真被占用时给提示串。
+   *
+   * `excludeName` 是**编辑模式必需的**：编辑一个正在运行的服务时，
+   * 端口上的占用者就是它自己。不排除的话弹窗会红着脸说
+   * "端口 8325 已被占用（已注册: hx-browser）" —— 用户会以为编辑被挡住了，
+   * 而实际上那正是他要编辑的那一项。注册模式下不传，判据不变。
+   */
   const checkPort = useCallback(
-    async (port: number) => {
+    async (port: number, excludeName?: string) => {
       const r = await api.queryPort(port);
-      if (!r.used) return null;
+      const others = r.services.filter((s) => s.name !== excludeName);
+      // 占用者只有"它自己"时不算冲突 —— 这正是编辑场景的正常状态
+      if (others.length === 0 && r.processes.length === 0) return null;
       const parts: string[] = [];
-      if (r.services.length > 0) parts.push(`已注册: ${r.services.map((s) => s.name).join(', ')}`);
+      if (others.length > 0) parts.push(`已注册: ${others.map((s) => s.name).join(', ')}`);
       if (r.processes.length > 0) parts.push(`系统进程: ${r.processes.map((p) => `PID ${p.pid}`).join(', ')}`);
       return `端口 ${port} 已被占用（${parts.join('；')}）`;
     },
@@ -257,6 +285,7 @@ export function useServiceActions(api: UseServicesResult) {
     autostartRunning,
     copyText,
     doRegister,
+    doUpdate,
     doUnregister,
     doTerminate,
     doKill,

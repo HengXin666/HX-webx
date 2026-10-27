@@ -103,9 +103,16 @@
 - **服务发现**：`GET /api/services` 列出全部服务 + 实时在线状态（每 3 秒轮询健康检查）
 - **前端代理**：`/proxy/<name>/...` 直接反向代理到目标服务，无需记住端口
 - **端口查询**：`GET /api/ports/:port` 查询某端口被哪些注册服务/系统进程占用（AI 注册前避让）
+- **编辑注册项**：`PUT /api/services/:name`（或面板卡片上的「编辑」）——
+  改端口 / 启动命令 / 描述 / 健康路径等，**只改声明，不动进程**。
+  注册名不可改（它是主键，也是日志文件名与服务组的引用键）。
 - **终止 / 杀死**：`POST /api/services/:name/kill`
   - `SIGTERM`：优雅终止，进程收到信号自行收尾
-  - `SIGKILL`：强制杀死（并自动从注册表移除，最彻底）
+  - `SIGKILL`：强制杀死进程
+  - **两种信号都保留注册项**（卡片继续显示为「已停止」，可直接再点「启动」）。
+    要从列表里去掉请用 `DELETE /api/services/:name` —— "杀进程"与"移除注册"是两个动作
+    （2026-10-11 修正：此前 SIGKILL 会顺手摘掉注册项，用户点「杀死」看到元素消失，
+    与"杀进程"的直觉不符）。
 - **TTL 自动下线**：临时服务可带存活期限，到期自动从列表消失
 - **数据持久化**：注册信息落盘 `data/registry.json`；面板托管运行态（含看护状态）落盘
   `data/runtime.json`；面板启动的服务日志落盘 `data/logs/<name>.log`（5MB 轮转）；
@@ -290,7 +297,8 @@ HX-webx/
 | POST | `/api/ops/watchdog/tick` | 立即巡检一轮（不等下一个 5s 周期） |
 | POST | `/api/ops/notify/test` | 发一条测试通知（真实 DBus 调用，结果落事件流） |
 | GET | `/api/services/:name/icon` | **服务图标**（自动发现；找不到 404 → 前端用占位） |
-| POST | `/api/services/:name/kill` | 终止 / 杀死进程（按端口反查，任何进程） |
+| PUT | `/api/services/:name` | **编辑注册项**（改端口/命令/描述等；不动进程，不能改名） |
+| POST | `/api/services/:name/kill` | 终止 / 杀死进程（按端口反查，任何进程；**保留注册项**） |
 | GET | `/api/ports/:port` | 查询端口占用 |
 | GET | `/api/info` | 服务端信息 |
 | GET/POST/... | `/proxy/:name/*` | 反向代理到注册服务 |

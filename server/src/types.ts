@@ -254,6 +254,20 @@ export interface RegisterRequest {
   critical?: boolean;
 }
 
+/**
+ * 更新请求体（PUT /api/services/:name）。
+ *
+ * 与 RegisterRequest 的关系：`name` 不在体内（它就是路径参数），其余字段全部可选，
+ * 但**校验与归一规则完全共用同一段代码**（见 routes/api.ts 的 buildServiceEntry）。
+ * 这样「注册」与「编辑」不会各自漂移出一套端口/路径/healthPath 的判据 ——
+ * 本仓在"同一事实两处判据"上栽过（见 .agents/notes 里 cached()/verdict_of() 那条教训）。
+ *
+ * 为什么用 PUT 而不是 PATCH：注册项是一个**整体声明**，前端弹窗本来就
+ * 拿全量字段提交；PATCH 会多出一条"哪些字段可局部改、缺省算不算清除"的规则，
+ * 而那条规则没有任何调用方需要。语义上 PUT = "用这份声明替换掉这一项"。
+ */
+export type UpdateServiceRequest = Omit<RegisterRequest, 'name'>;
+
 /** 进程信息 */
 export interface ProcessInfo {
   pid: number;

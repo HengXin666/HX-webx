@@ -27,6 +27,8 @@ import type { Notifier } from './notify.js';
 import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
 import type { ServiceControl, LaunchVia } from './serviceControl.js';
+// ServiceError 是**值**（要 instanceof），不能并进上面那条 type-only import
+import { ServiceError } from './serviceControl.js';
 import {
   CRASH_THRESHOLD,
   CRASH_WINDOW_MS,
@@ -235,10 +237,19 @@ export class Watchdog implements OpsHooks {
         detail: { delayMs: action.delayMs, crashCount: action.crashCount },
       });
       await sleep(action.delayMs);
-      // 退避期间用户可能已经手动介入：重新确认一次再动手
-      const fresh = this.deps.runtime.get(svc.name);
-      if (!fresh || fresh.stopRequested || fresh.state === 'running') return true;
     }
+    // 动手前**无条件**复核一次（2026-10-11 修）。
+    //
+    // 早先这段复核只挂在 `action.delayMs > 0` 分支里，而 delayMs 为 0 是常态
+    // （窗口内第 1 次崩溃 = 立即重启）。于是从 `handle()` 开头读 view 到真正 spawn
+    // 之间没有任何原子性：用户在这个窗口里点了「停止」或「启动」，看护仍会基于
+    // **陈旧的 view** 再 spawn 一个实例 —— 两个实例抢同一端口，第二个 EADDRINUSE，
+    // 被记成连崩，一路走到「看护自动停用」。
+    //
+    // `start()` 里新加的单实例闸门只能挡住「两次 start 重叠」，挡不住这种
+    // 「基于陈旧判定发起的重启」，所以复核必须提到所有重启路径上。
+    const fresh = this.deps.runtime.get(svc.name);
+    if (!fresh || fresh.stopRequested || fresh.state === 'running') return true;
     await this.restart(svc, action.crashCount, action.fromBoot === true);
     return true;
   }
@@ -264,7 +275,21 @@ export class Watchdog implements OpsHooks {
       //   把这次"重启失败"当成一次新的崩溃（刷新 exitAt），否则同一份 exitAt
       //   会被 supervisor 的去重闸门挡住，服务就永远停在那里再也没人拉。
       void err; // 错误细节已由 onStartFailed 写进事件流
-      this.deps.runtime.patch(svc.name, { state: 'failed', pid: null, exitAt: Date.now(), stopRequested: false });
+      //
+      // 「另一次启动正在飞」不是崩溃（2026-10-11）：面板与看护抢跑时，后到的那个
+      // 会被 ServiceControl 的单实例闸门挡回 409。此时绝不能把它记成一次崩溃 ——
+      // 否则我们一边修抢跑、一边又用这条 patch 把在飞的那次启动改判成 failed，
+      // 等于把刚修好的循环从另一头接回来。让在飞的那次跑完，它自己会写 running。
+      if (err instanceof ServiceError && err.status === 409) return;
+      //
+      // ⚠️ 这里**绝不能**动 stopRequested（2026-10-11 修）。
+      // 早先这行把它抹成 false，而 start() 的就绪窗口有 8s —— 用户在这 8s 内
+      // 点「停止」，stop() 写入的 stopRequested: true 会被这一行覆盖，
+      // 下一轮 evaluate 不再被挡住，于是**继续拉**，手点停止变成打地鼠。
+      // 这与 supervisor.ts 第 2 条边界（「用户停的绝不重启」）直接冲突。
+      //
+      // 本块只需要刷新 exitAt（让 supervisor 的去重闸门放行），用户意图不归它管。
+      this.deps.runtime.patch(svc.name, { state: 'failed', pid: null, exitAt: Date.now() });
     }
   }
 
@@ -403,12 +428,17 @@ export class Watchdog implements OpsHooks {
    */
   onKilled(name: string, signal: string, pids: number[], unregistered: boolean): void {
     this.supervisor.reset(name, '手动杀死，看护计数已清零');
+    // 2026-10-11：`unregistered` 恒为 false（「杀死」不再摘注册项，见
+    // ServiceControl.killByPort）。参数与 detail 字段保留，是为了让事件流的历史
+    // 记录仍能区分旧行为（那些记录里确实写着 unregistered:true），
+    // 但措辞不再出现「并已移除注册」—— 那个行为已经被明确否决。
+    void unregistered;
     this.deps.events.append({
       level: 'warn',
       type: 'service.killed',
       service: name,
-      message: `${name} 已被${signal === 'SIGKILL' ? '强制杀死' : '终止'}（${signal}）${unregistered ? '，并已移除注册' : ''}`,
-      detail: { signal, pids: pids.join(','), unregistered },
+      message: `${name} 已被${signal === 'SIGKILL' ? '强制杀死' : '终止'}（${signal}），注册项保留`,
+      detail: { signal, pids: pids.join(','), unregistered: false },
     });
   }
 

@@ -6,7 +6,7 @@ import { useToast } from './hooks/useToast';
 import { LoginPage } from './components/LoginPage';
 import { Shell } from './components/Shell';
 import { RemindersTab } from './components/RemindersTab';
-import { RegisterModal } from './components/RegisterModal';
+import { RegisterModal, toFormValues } from './components/RegisterModal';
 import { PortCheckPanel } from './components/PortCheckPanel';
 import { LogModal } from './components/LogModal';
 import { GroupCard } from './components/GroupCard';
@@ -56,6 +56,7 @@ export default function App() {
     error,
     refresh,
     register,
+    update,
     unregister,
     kill,
     start,
@@ -80,6 +81,7 @@ export default function App() {
     autostartRunning,
     copyText,
     doRegister,
+    doUpdate,
     doUnregister,
     doTerminate,
     doKill,
@@ -94,10 +96,18 @@ export default function App() {
     doToggleWatchdog,
     checkPort,
   } = useServiceActions({ services, groups, info, autostart, ops, loading, error, refresh,
-    register, unregister, kill, start, stop, logs, queryPort, saveGroup, deleteGroup,
+    register, update, unregister, kill, start, stop, logs, queryPort, saveGroup, deleteGroup,
     startGroup, stopGroup, runAutostart, fetchEvents, toggleWatchdog, runWatchdog, testNotify });
 
   const [showRegister, setShowRegister] = useState(false);
+  /**
+   * 正在编辑的服务名（null = 弹窗关着）。用户 2026-10-11 报「服务页面无法编辑服务」。
+   *
+   * 存**名字**而不是服务对象：面板每 3s 轮询刷新 services，存对象的话弹窗里的
+   * 输入会被轮询回来的旧值覆盖（LogModal 的 onOpenLogs 踩过同一个坑，见 logName 的注释）。
+   * 打开时从当前 services 里查一次即可 —— 编辑期间服务端不会自己改这一项。
+   */
+  const [editName, setEditName] = useState<string | null>(null);
   /**
    * 当前页面 + 搜索词 —— 唯一真源是**浏览器地址**（用户 2026-10-09: 每个页面都要有
    * 自己的 URL）。这两个 state 不再独立存在: 它们由地址派生, 改它们即改地址。
@@ -136,6 +146,8 @@ export default function App() {
   const onlineCount = useMemo(() => services.filter((s) => s.online).length, [services]);
   const managedRunning = useMemo(() => services.filter((s) => s.run.state === 'running').length, [services]);
   const logSvc = useMemo(() => services.find((s) => s.name === logName) ?? null, [services, logName]);
+  /** 编辑目标（名字 -> 当前注册项）。名字已不在列表里（被移除/过期）时弹窗自动关闭 */
+  const editSvc = useMemo(() => services.find((s) => s.name === editName) ?? null, [services, editName]);
   /** 没配任何组时，分组视图没有意义 —— 自动退回平铺 */
   const hasGroups = groups.length > 0;
   // 注解用 PanelTab（**不要再抄一遍字面量联合**）: 抄的话每次加 Tab 都要改三处,
@@ -445,6 +457,7 @@ export default function App() {
             onUnregister={(n) => void doUnregister(n)}
             onTerminate={(n) => void doTerminate(n)}
             onKill={(n) => void doKill(n)}
+            onEdit={(n) => setEditName(n)}
             onToggleWatchdog={doToggleWatchdog}
             onRegisterFirst={() => setShowRegister(true)}
             onRetry={() => void refresh()}
@@ -460,6 +473,23 @@ export default function App() {
       />
 
       {logSvc && <LogModal svc={logSvc} onClose={() => setLogName(null)} onFetch={logs} />}
+
+      {/* 编辑弹窗：复用注册弹窗（同一套字段与校验），差别只有 initial 预填 + 注册名只读。
+          key 用服务名 —— 换一项编辑时强制重挂载，避免上一项的输入残留
+          （与下面 GroupModal 用 key 重置表单是同一手法）。
+          onCheckPort 传了 editSvc.name 作为排除项：编辑一个正在运行的服务时，
+          端口占用者就是它自己，不排除的话弹窗会把它报成"端口已被占用"。 */}
+      {editSvc && (
+        <RegisterModal
+          key={`edit-${editSvc.name}`}
+          open
+          initial={toFormValues(editSvc)}
+          onClose={() => setEditName(null)}
+          onSubmit={doRegister}
+          onEdit={(req) => doUpdate(editSvc.name, req)}
+          onCheckPort={(port) => checkPort(port, editSvc.name)}
+        />
+      )}
 
       {/* key 用来重置表单：换一个组编辑时组件重新挂载，不必在内部同步 props */}
       {groupEdit.open && (

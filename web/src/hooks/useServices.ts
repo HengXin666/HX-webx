@@ -17,6 +17,7 @@ import type {
   ServiceView,
   ServerInfo,
   StopResult,
+  UpdateServiceRequest,
 } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -56,6 +57,8 @@ export interface UseServicesResult {
   error: string | null;
   refresh: () => Promise<void>;
   register: (req: RegisterRequest) => Promise<ServiceView>;
+  /** 编辑已注册服务（PUT /api/services/:name）；改的是声明，不动进程 */
+  update: (name: string, req: UpdateServiceRequest) => Promise<ServiceView>;
   unregister: (name: string) => Promise<void>;
   kill: (name: string, signal: 'SIGTERM' | 'SIGKILL') => Promise<unknown>;
   /** 面板启动（在 workdir 下跑 startCommand） */
@@ -135,6 +138,26 @@ export function useServices(): UseServicesResult {
     await refresh();
     return created;
   }, [refresh]);
+
+  /**
+   * 编辑注册项。
+   *
+   * 为什么走 PUT 而不是复用 POST /services：POST 的名字在请求体里，
+   * 前端一旦拼错名字就会**新建一个服务**而不是报错 —— 编辑场景下这是最坏的失败方式
+   * （用户以为改好了，其实多出一项、旧的还在）。PUT 把名字钉在 URL 上，
+   * 改不存在的服务直接 404，不会静默造新项。
+   */
+  const update = useCallback(
+    async (name: string, req: UpdateServiceRequest) => {
+      const saved = await request<ServiceView>(`/api/services/${encodeURIComponent(name)}`, {
+        method: 'PUT',
+        body: JSON.stringify(req),
+      });
+      await refresh();
+      return saved;
+    },
+    [refresh],
+  );
 
   const unregister = useCallback(async (name: string) => {
     await request<{ removed: boolean }>(`/api/services/${encodeURIComponent(name)}`, {
@@ -299,6 +322,7 @@ export function useServices(): UseServicesResult {
     error,
     refresh,
     register,
+    update,
     unregister,
     kill,
     start,

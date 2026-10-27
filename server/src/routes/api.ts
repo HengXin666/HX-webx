@@ -15,6 +15,7 @@ import type {
   RegisterRequest,
   RegisteredService,
   ServiceView,
+  UpdateServiceRequest,
 } from '../types.js';
 
 /**
@@ -49,6 +50,92 @@ function fail(res: Response, status: number, error: string): void {
 function failFromError(res: Response, err: unknown): void {
   if (err instanceof ServiceError) return fail(res, err.status, err.message);
   fail(res, 500, (err as Error).message);
+}
+
+/**
+ * 请求体 → 一条注册项。**「注册」(POST) 与「编辑」(PUT) 唯一的判据**。
+ *
+ * 决策见 .agents/notes/implemented/feature/2026-10-11-services-must-be-editable.md
+ *
+ * 为什么必须共用（2026-10-11 修「服务无法编辑」时抽出）：
+ * 端口范围、host 缺省、path/healthPath 的补斜杠与派生规则、workdir 的 `~` 展开、
+ * 注册名合法性 —— 这些判据原先全写在 POST 处理函数里。如果给 PUT 抄一份，
+ * 两处迟早不同步（改一处忘一处 → "注册时能过、编辑时被拒"这种最难查的不一致）。
+ * 本仓在"同一事实两处判据"上栽过（cached() 与 verdict_of() 的 stale 判据不一致），
+ * 所以这里把判据收敛成一个纯函数：两条路由都只是它的调用方。
+ *
+ * 语义是**整项替换**（与 PUT 一致）：体里没给的字段就是"清空/回默认"，
+ * 而不是"保持原值"。前端编辑弹窗本来就把全部字段一起提交，所以这条规则不会
+ * 造成"编辑后某个字段莫名消失"。
+ *
+ * 两个例外，缺省时**沿用原值**而不是回默认（`prev` 存在时）：
+ *   · `source` —— 它是"谁注册的"这个历史事实，编辑配置不该把它改成 ai；
+ *   · `critical` —— 基建标记丢了会让服务在某次编辑后静默失去"永不放弃"的保护。
+ * 这两条都是"缺省 = 保留"，与其余字段的"缺省 = 清空"不同，属于有意为之。
+ *
+ * 校验失败抛 ServiceError(400)，由路由层统一转成响应 —— 不在两个路由里各写一遍
+ * `return fail(...)`。
+ */
+function buildServiceEntry(
+  name: string,
+  body: RegisterRequest | UpdateServiceRequest,
+  prev: RegisteredService | undefined,
+): RegisteredService {
+  if (!name || !Registry.isValidName(name)) {
+    throw new ServiceError(400, '注册名不合法：仅支持字母/数字/中划线/点，长度 1-64');
+  }
+  const port = Number(body.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new ServiceError(400, '端口必须是 1-65535 的整数');
+  }
+  const host = (body.host ?? '127.0.0.1').trim();
+  const protocol = body.protocol === 'https' ? 'https' : 'http';
+  const path = body.path && body.path !== '/' ? `/${body.path.replace(/^\/+|\/+$/g, '')}` : undefined;
+  const healthPath =
+    body.healthPath && body.healthPath.trim()
+      ? body.healthPath.trim().startsWith('/')
+        ? body.healthPath.trim()
+        : `/${body.healthPath.trim()}`
+      : path && path !== '/' && path !== '/api'
+        ? `${path}/health`
+        : '/';
+  const ttlMs =
+    Number.isFinite(Number(body.ttlMs)) && Number(body.ttlMs) > 0 ? Math.floor(Number(body.ttlMs)) : 0;
+  const source =
+    body.source === 'manual' || body.source === 'cli'
+      ? body.source
+      : body.source === 'ai'
+        ? 'ai'
+        : (prev?.source ?? 'ai');
+
+  return {
+    name,
+    host,
+    port,
+    protocol,
+    path,
+    healthPath,
+    description: body.description?.trim() || undefined,
+    // 用户 2026-09-13: 注册时带上项目绝对路径与启动命令,
+    //   面板上就能「VSCode 打开 / 复制路径 / 复制启动命令」, 不用再记端口和目录。
+    // 用户 2026-09-14: 这两个字段现在【会被真的执行】—— 面板「启动」按钮
+    //   就在 workdir 下跑 startCommand（见 serviceControl.ts）。
+    workdir: body.workdir?.trim()
+      ? resolvePath(body.workdir.trim().replace(/^~(?=\/|$)/, homedir()))
+      : undefined,
+    startCommand: body.startCommand?.trim() || undefined,
+    // 用户 2026-09-14: 卡片上要显示服务自己的图标。
+    //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
+    icon: body.icon?.trim() || undefined,
+    // 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
+    //   不传时按注册名自动识别（见 isCriticalDefault）; 已有注册项则沿用原值,
+    //   避免"编辑一次就掉了基建保护"。显式传 true/false 仍然以其为准。
+    critical: body.critical === true ? true : body.critical === false ? false : (prev?.critical ?? isCriticalDefault(name)),
+    source,
+    ttlMs,
+    createdAt: prev?.createdAt ?? Date.now(),
+    updatedAt: Date.now(),
+  };
 }
 
 export interface ApiOptions {
@@ -97,69 +184,53 @@ export function createApiRouter(
     ok(res, viewOf(s, rt.online));
   });
 
-  /** 注册服务 */
+  /**
+   * 注册服务（同名 = 覆盖更新）。
+   *
+   * 判据与「编辑」共用 buildServiceEntry —— 这里只负责"取名字、跑判据、落盘、回视图"。
+   */
   router.post('/services', (req: Request, res: Response) => {
     const body = (req.body ?? {}) as RegisterRequest;
-    const nameRaw = String(body.name ?? '').trim();
-    const name = Registry.normalizeName(nameRaw);
-
-    if (!name || !Registry.isValidName(name)) {
-      return fail(
-        res,
-        400,
-        '注册名不合法：仅支持字母/数字/中划线/点，长度 1-64',
-      );
+    const name = Registry.normalizeName(String(body.name ?? '').trim());
+    try {
+      const entry = buildServiceEntry(name, body, registry.get(name));
+      const merged = registry.register(entry);
+      // 注册后立刻做一次健康检查，让状态尽快可见
+      health.check(merged).catch(() => undefined);
+      ok(res, viewOf(merged, health.get(merged.name).online));
+    } catch (err) {
+      failFromError(res, err);
     }
-    const port = Number(body.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return fail(res, 400, '端口必须是 1-65535 的整数');
+  });
+
+  /**
+   * 编辑服务（用户 2026-10-11：「服务页面无法编辑服务」）。
+   *
+   * 为什么此前编辑不了：面板只有 POST /services（注册）与 DELETE /services/:name（移除），
+   * 没有任何"改这一项"的端点，前端也没有编辑入口 —— 用户只能先删再注册，
+   * 而 DELETE 会把服务从所有服务组里摘掉，等于顺手毁掉编组配置。
+   *
+   * 为什么 PUT 而不复用 POST：POST 的语义是"注册"（名字在体内、不存在则新建），
+   * 用它来编辑需要前端假装"我在注册"，且名字写错就会**新建一个服务**而不是报错。
+   * PUT 把名字固定在路径上，"改一个不存在的服务"必须 404，不会静默造出一个新项。
+   *
+   * 校验/归一/合并全部走 buildServiceEntry，与 POST 是同一处判据。
+   * 改名（改 name）不在支持范围：name 是注册表主键，也是日志文件名与服务组引用键，
+   * 改它等于"删旧的 + 建新的"，那是两个动作，不该藏在一次编辑里。
+   */
+  router.put('/services/:name', (req: Request, res: Response) => {
+    const name = req.params.name as string;
+    const prev = registry.get(name);
+    if (!prev) return fail(res, 404, `服务不存在: ${name}`);
+    const body = (req.body ?? {}) as UpdateServiceRequest;
+    try {
+      const entry = buildServiceEntry(name, body, prev);
+      const merged = registry.register(entry);
+      health.check(merged).catch(() => undefined);
+      ok(res, viewOf(merged, health.get(merged.name).online));
+    } catch (err) {
+      failFromError(res, err);
     }
-    const host = (body.host ?? '127.0.0.1').trim();
-    const protocol = body.protocol === 'https' ? 'https' : 'http';
-    const path = body.path && body.path !== '/' ? `/${body.path.replace(/^\/+|\/+$/g, '')}` : undefined;
-    const healthPath =
-      body.healthPath && body.healthPath.trim()
-        ? body.healthPath.trim().startsWith('/')
-          ? body.healthPath.trim()
-          : `/${body.healthPath.trim()}`
-        : path && path !== '/' && path !== '/api'
-          ? `${path}/health`
-          : '/';
-    const ttlMs = Number.isFinite(Number(body.ttlMs)) && Number(body.ttlMs) > 0 ? Math.floor(Number(body.ttlMs)) : 0;
-    const source = body.source === 'manual' || body.source === 'cli' ? body.source : 'ai';
-
-    const entry: RegisteredService = {
-      name,
-      host,
-      port,
-      protocol,
-      path,
-      healthPath,
-      description: body.description?.trim() || undefined,
-      // 用户 2026-09-13: 注册时带上项目绝对路径与启动命令,
-      //   面板上就能「VSCode 打开 / 复制路径 / 复制启动命令」, 不用再记端口和目录。
-      // 用户 2026-09-14: 这两个字段现在【会被真的执行】—— 面板「启动」按钮
-      //   就在 workdir 下跑 startCommand（见 serviceControl.ts）。
-      workdir: body.workdir?.trim()
-        ? resolvePath(body.workdir.trim().replace(/^~(?=\/|$)/, homedir()))
-        : undefined,
-      startCommand: body.startCommand?.trim() || undefined,
-      // 用户 2026-09-14: 卡片上要显示服务自己的图标。
-      //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
-      icon: body.icon?.trim() || undefined,
-      // 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
-      //   不传时按注册名自动识别（见 isCriticalDefault），显式传则以其为准。
-      critical: body.critical === true ? true : body.critical === false ? false : isCriticalDefault(name),
-      source,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      ttlMs,
-    };
-
-    const merged = registry.register(entry);
-    // 注册后立刻做一次健康检查，让状态尽快可见
-    health.check(merged).catch(() => undefined);
-    ok(res, viewOf(merged, health.get(merged.name).online));
   });
 
   /** 注销服务（仅从注册表移除，不杀进程） */
@@ -226,7 +297,26 @@ export function createApiRouter(
     ok(res, control.logs(name, Number.isFinite(tail) ? tail : 200));
   });
 
-  /** 终止/杀死服务：SIGTERM 优雅退出，SIGKILL 强制杀死 */
+  /**
+   * 终止/杀死服务：SIGTERM 优雅退出，SIGKILL 强制杀死。
+   *
+   * 语义边界（用户 2026-10-11 明确纠正，此前 SIGKILL 是错的）：
+   *   · kill = **只杀进程**。注册项保留，卡片继续在列表里，显示为"已停止"。
+   *   · 「从注册表移除」是**另一个动作**：DELETE /api/services/:name（面板上的「移除」按钮）。
+   *
+   * 此前 SIGKILL 会顺手 registry.unregister() + groups.removeMemberEverywhere()，
+   * 于是用户点「杀死」看到的是"这个元素从前端列表里消失了"——像是被删了，
+   * 而用户的本意只是"把这个进程杀掉"。两件事被绑在一起，且绑在了**更危险的那一侧**：
+   * 想杀进程的人顺手丢了注册项与编组配置（且不可撤销）。
+   *
+   * 为什么不能靠"在确认文案里写清楚"来弥补：那要求用户每次点之前都读完一段说明，
+   * 而语义错误不会因为被写进提示就变对。正确的修法是让动作只做它名字说的事。
+   *
+   * 决策见 .agents/notes/implemented/bug-fix/2026-10-11-kill-must-not-unregister.md
+   *
+   * 注意托管记录仍由业务层 killByPort 放开（state=stopped / stopRequested=true），
+   * 所以杀掉之后**可以直接再点「启动」**，不会被陈旧记录挡成 409 —— 这条没变。
+   */
   router.post('/services/:name/kill', async (req: Request, res: Response) => {
     if (!opts.killEnabled) {
       return fail(res, 403, '服务端已禁用 kill 功能（KILL_ENABLED=false）');
@@ -237,7 +327,6 @@ export function createApiRouter(
 
     const signal = req.body?.signal === 'SIGKILL' ? 'SIGKILL' : 'SIGTERM';
     // 整段「按端口杀 + 同步托管记录 + 埋点」都在业务层（见 ServiceControl.killByPort）。
-    // 路由层只留**注册表语义**：SIGKILL 之后连注册项一起摘掉（顺带从服务组里除名）。
     const killed = await control.killByPort(s, signal);
     // 端口上没进程也要如实报 404，但**托管记录已经在业务层放开了** ——
     // 否则"服务早死了、注册项还声称在跑"的状态会永远卡住下一次启动。
@@ -245,11 +334,7 @@ export function createApiRouter(
       return fail(res, 404, killed.message ?? `未找到占用端口 ${s.port} 的进程`);
     }
 
-    if (signal === 'SIGKILL') {
-      const touchedGroups = groups.removeMemberEverywhere(name);
-      registry.unregister(name);
-      return ok(res, { ...killed, removedFromGroups: touchedGroups, unregistered: true });
-    }
+    // 两种信号都不动注册表 —— 注册项保留，前端元素不消失，只是 run.state 变成 stopped。
     ok(res, { ...killed, unregistered: false });
   });
 

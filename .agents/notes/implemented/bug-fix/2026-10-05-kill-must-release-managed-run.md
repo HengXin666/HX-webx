@@ -26,8 +26,12 @@ kill 这一类), 只有一个 toast 说"已强制杀死"。所以"刚才谁杀�
 
 ## Decision
 
-把整段「按端口杀 + 同步托管记录 + 埋点」下沉进业务层 `ServiceControl.killByPort()`;
-路由层只保留**注册表语义**(SIGKILL 后连注册项一起摘掉, 并从服务组里除名)。
+把整段「按端口杀 + 同步托管记录 + 埋点」下沉进业务层 `ServiceControl.killByPort()`。
+
+> **2026-10-11 修正**: 本 note 原先还写了"路由层只保留注册表语义(SIGKILL 后连注册项一起摘掉)"。
+> 那条被推翻了 —— SIGKILL 顺手摘注册项会让用户点「杀死」时看到元素从列表消失。
+> 现在 kill 两种信号都**只杀进程、保留注册**。见
+> `2026-10-11-kill-must-not-unregister.md`。本 note 剩下的部分(托管记录必须被放开)依然有效。
 
 ```ts
 // serviceControl.ts
@@ -49,8 +53,8 @@ async killByPort(svc, signal): Promise<KillByPortResult>
    「面板说杀掉了但进程还在」「杀死之后再也起不来」这类问题, 事件流里必须一眼看出
    当时杀了谁、有没有顺手注销。级别取 `warn`: 它是破坏性动作, 不是日常启停。
 
-前端同步补两处措辞: 确认行写明「并移除注册」, toast 说明「再启动需重新登记该服务」 ——
-旧文案只说"进程已被 SIGKILL 终止并从列表移除", 用户下次启动时会发现卡片不见了, 那是意外。
+前端同步补措辞: 确认行与 toast 都要说清这次动作到底做了什么。
+(2026-10-11 修正后, 这两处文案改成"注册项保留、可直接再启动" —— 见上面那篇新 note。)
 
 ## Consequences
 
@@ -59,8 +63,10 @@ async killByPort(svc, signal): Promise<KillByPortResult>
   (`ServiceControl`), 组编排与看护都只是它的调用方。
 - `kill` 的响应体新增 `released` / `unregistered` / `removedFromGroups` 三个字段。
   旧调用方(只认 `results`)不受影响 —— 它们是纯增量。
-- 「SIGKILL 会连注册项一起移除」这件事现在在三个地方都写明了(确认行 / toast / 事件流)。
-  它仍然是一个破坏性且不可撤销的动作, 只是不再让人意外。
+  (2026-10-11 后 `unregistered` 恒为 `false` / `removedFromGroups` 恒为空: 字段保留是为了不破坏
+  已有调用方的形状, 但 kill 路径不再产出它们。)
+- ~~「SIGKILL 会连注册项一起移除」现在在三个地方都写明了~~
+  → 2026-10-11 起不再成立: 注册项一律保留, 移除是独立的 `DELETE`。
 - `OpsEventType` 多了一个 `service.killed`; 前端事件筛选下拉里会因此多出一个命中项 ——
   这与既有约定一致(声明了却没人写的类型才是该避免的)。
 

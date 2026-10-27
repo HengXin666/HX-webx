@@ -171,6 +171,7 @@ export function ServiceCard({
  onUnregister,
  onTerminate,
  onKill,
+ onEdit,
  onStart,
  onStop,
  onOpenLogs,
@@ -190,6 +191,8 @@ export function ServiceCard({
  onUnregister: () => void;
  onTerminate: () => void;
  onKill: () => void;
+ /** 编辑注册项（改端口/命令/描述等）；只改声明，不动进程 */
+ onEdit: () => void;
  /** 面板启动（用户 2026-09-14） */
  onStart: () => void;
  /** 面板停止（只停面板启动的进程组） */
@@ -248,9 +251,15 @@ export function ServiceCard({
  )}
  {confirm === 'kill' && (
  <>
- {/* 2026-10-05：把"注册项也没了"写进确认行 —— 这是不可撤销的那一步，
- 而"进程被杀"用户本来就预期到了。 */}
- <span className="mr-auto text-xs text-amber-400">强制杀死 (SIGKILL) 并移除注册？</span>
+ {/* 2026-10-11 语义修正（用户明确否定旧文案）：
+ kill = **只杀进程**，注册项保留。此前这里写的是"并移除注册"，
+ 对应的后端行为也确实会摘掉注册项 —— 用户点「杀死」看到元素从列表消失，
+ 与"杀掉进程"的直觉不符。现在两个动作彻底分开：
+ · 杀死 -> 按端口杀进程，卡片留下、显示「已停止」；
+ · 移除 -> DELETE /api/services/:name，才从注册表删掉（也不杀进程）。 */}
+ <span className="mr-auto text-xs text-amber-400">
+ 强制杀死 (SIGKILL)？进程会被杀掉，注册项保留
+ </span>
  <Button size="sm" variant="destructive" onClick={onKill}>
  确认杀死
  </Button>
@@ -317,13 +326,25 @@ export function ServiceCard({
  <div className="flex shrink-0 gap-1.5">
  {/* 「打开」= 直连地址 (用户 2026-10-05: 默认就该打开服务自己的 URL,
  而不是面板替它做的 /proxy/ 映射 —— 映射只是拿不到直连时的兜底)。
- 卡片头只放两个**动作**(打开 / 代理); 复制下沉到下面两个地址行,
- 每个地址各带一个 —— 否则同一地址会有两处复制入口。 */}
+ 卡片头只放**非破坏性动作**(打开 / 代理 / 编辑); 复制下沉到下面两个地址行,
+ 每个地址各带一个 —— 否则同一地址会有两处复制入口。
+ 编辑放在这里而不是 footer: footer 是"会动进程"的动作区(启动/停止/移除/终止/杀死),
+ 混进去会让人以为点「编辑」会重启服务。 */}
  <Button size="sm" variant="ghost" title={`打开直连地址 ${direct}`} onClick={() => onOpen(direct)}>
  打开
  </Button>
  <Button size="sm" variant="ghost" title={`经面板代理打开 ${proxyUrl}`} onClick={() => onOpenProxy(proxyUrl)}>
  代理
+ </Button>
+ {/* 编辑入口（用户 2026-10-11）：改端口 / 启动命令 / 描述 / 健康路径等注册项字段。
+ 只改声明，不动进程 —— 与 footer 那些破坏性动作刻意分开。 */}
+ <Button
+ size="sm"
+ variant="ghost"
+ title="编辑注册项（端口 / 启动命令 / 描述等；不影响正在运行的进程）"
+ onClick={onEdit}
+ >
+ 编辑
  </Button>
  </div>
  </div>

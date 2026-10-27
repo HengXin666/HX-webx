@@ -7,7 +7,7 @@ import { Registry } from './registry.js';
 import { RuntimeStore } from './runtime.js';
 import { GroupStore } from './groups.js';
 import { Autostart } from './autostart.js';
-import { HealthMonitor } from './health.js';
+import { CHECK_COOLDOWN_MS, HealthMonitor, STOPPED_PROBE_MS } from './health.js';
 import { ServiceControl } from './serviceControl.js';
 import { GroupControl } from './groupControl.js';
 import { IconCache } from './favicon.js';
@@ -47,6 +47,27 @@ const registry = new Registry(DATA_DIR);
 const runtime = new RuntimeStore(DATA_DIR);
 const groups = new GroupStore(DATA_DIR);
 const health = new HealthMonitor();
+
+// 探测策略（2026-10-11）—— 「已停止的服务不要再每 3s 探一次」。
+//
+// 用户原话：「停止了的服务，他还会一直在后台在那里 ping 那个服务啊，服务都已经停止了。
+// 你 ping 有屁用啊，它包失败。」实测修复前：停止态服务每 3s 被探一轮，
+// failCount 32 秒涨 16，面板上永远挂着「最近检查失败」。
+//
+// 判据只有这一处，读的是**托管记录**（runtime.json），与 buildRunView 同源：
+//   · 没有托管记录（用户在终端手起的）→ 正常频率。这是面板「在线(非托管)」的唯一来源，
+//     漏掉这一支会让手起的服务永远显示离线。
+//   · running / daemonized            → 正常频率。
+//   · stopped / failed                → 60s 一次，且**不计失败**。
+//     「已停止」不是「探测失败」—— 混在一起就是面板上那串 1.4 万的假失败数。
+//     仍要低频探，是因为服务可能被用户在面板外重新拉起，完全不探会让它永远显示离线。
+health.setProbePolicy((svc) => {
+  const run = runtime.get(svc.name);
+  const active = !run || run.state === 'running' || run.daemonized;
+  return active
+    ? { intervalMs: CHECK_COOLDOWN_MS, countFailures: true }
+    : { intervalMs: STOPPED_PROBE_MS, countFailures: false };
+});
 
 // ---- 本地统一认证中心 (用户 2026-10-05) ----
 // 装配顺序: auth → guard(门禁) → credentials/broker(代填) → 各业务路由。

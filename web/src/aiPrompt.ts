@@ -15,6 +15,8 @@ export const AI_PROMPT = `【接入 HX-Webx 本地服务注册中心】
    body 里带 name、port；建议带上 host、healthPath、description、source。
    若这个服务以后要反复起，请一并带上 workdir（项目绝对路径）与 startCommand（启动命令）——
    这样我在面板上就能直接「启动 / 停止 / 看日志」，不用再开终端。
+   改已有的一项用 PUT /api/services/<name>（body 同上但不含 name，name 在 URL 上且不可改）；
+   只改声明、不动进程。别用"先 DELETE 再 POST"来改配置 —— 那会把该服务从所有服务组里摘掉。
 3. 告诉我注册名，我能用 /proxy/<name>/ 直达你的服务，不用记端口。
 4. 注册项配了 startCommand 的话，重启用 POST /api/services/<name>/start，
    停止用 POST /api/services/<name>/stop，看日志用 GET /api/services/<name>/logs?tail=200；
@@ -25,6 +27,7 @@ export const AI_PROMPT = `【接入 HX-Webx 本地服务注册中心】
 4d. 崩溃自愈看护是自动的：面板启动过的服务异常退出会被自动拉起，1 分钟内连崩 3 次则熔断并停用看护。
    你要查"刚才出了什么事"用 GET /api/ops/events（可带 level/service/day 过滤），
    那记的是编排层动作（谁在什么时候崩/重启/熔断），服务自己的输出仍在 /api/services/<name>/logs。
-5. 用完清理：想留着进程就 DELETE /api/services/:name 注销；
-   不需要了/被卡死就 POST /api/services/:name/kill，signal=SIGKILL 彻底杀进程并移除注册。
+5. 用完清理（两件事，别混）：杀进程用 POST /api/services/:name/kill
+   （signal=SIGTERM 优雅 / SIGKILL 强杀），**两种都保留注册项**；
+   要让它从列表里消失、且确实不要了，再单独 DELETE /api/services/:name（不杀进程）。
 注册前后都按需调用，遇到字段报错就按返回的 ok:false + error 修正。`;

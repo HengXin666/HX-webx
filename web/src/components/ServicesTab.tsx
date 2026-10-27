@@ -34,6 +34,7 @@ export function ServicesTab({
   onUnregister,
   onTerminate,
   onKill,
+  onEdit,
   onToggleWatchdog,
   onRegisterFirst,
   onRetry,
@@ -52,6 +53,8 @@ export function ServicesTab({
   onUnregister: (name: string) => void;
   onTerminate: (name: string) => void;
   onKill: (name: string) => void;
+  /** 打开编辑弹窗（改注册项；不动进程） */
+  onEdit: (name: string) => void;
   /** 开关看护；undefined 表示没有托管记录（卡片此时不渲染开关） */
   onToggleWatchdog: (name: string, enabled: boolean) => void;
   onRegisterFirst: () => void;
@@ -109,6 +112,7 @@ export function ServicesTab({
               onUnregister={() => onUnregister(svc.name)}
               onTerminate={() => onTerminate(svc.name)}
               onKill={() => onKill(svc.name)}
+              onEdit={() => onEdit(svc.name)}
               onStart={() => onStart(svc.name)}
               onStop={() => onStop(svc.name)}
               onOpenLogs={() => onOpenLogs(svc.name)}
