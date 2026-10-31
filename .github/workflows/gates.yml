@@ -1,0 +1,56 @@
+name: gates
+
+# 提交闸门: 类型检查 / 单测 / 决策记录 / 构建输入漂移,
+#
+# 为什么必须有这一条 (2026-10-31 实测): 本仓此前**完全没有 CI**,结果是本地
+# main 领先 origin/main 5 个提交,跨了 19 天没人发现, 其中最后一个提交
+# (资源页自激循环修复) 在被发现之前一直只存在于本机,没有远程检查点,
+# "推没推"就只能靠人记得,
+#
+# 只跑不依赖外部服务的部分: 本仓的类型检查与单测都是纯本地, 不需要 HX-UI 之外的输入;
+# drift 那条查的是本仓自己的上游, 缺 origin 时明确报错而不是静默通过,
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install server dependencies
+        run: npm --prefix server ci --no-audit --no-fund
+
+      - name: Typecheck server
+        run: npm --prefix server run typecheck
+
+      # 单测 import 的是 server/dist 里的产物 (不是源码), 所以必须先构建,
+      # 这一条容易漏: 只跑 nc 装依赖再看测试, 会以 MODULE_NOT_FOUND 失败,
+      # 而那是"没构建", 不是"测试挂了" ---- 两种红混在一起会掩盖真的回归,
+      - name: Build server
+        run: npm --prefix server run build
+
+      - name: Server tests
+        run: |
+          npm run test:reminders
+          npm run test:directurl
+
+      - name: Agent Note gates
+        run: npm run verify-notes

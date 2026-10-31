@@ -16,6 +16,8 @@
     "typecheck": "npm --prefix server run typecheck && npm --prefix web run typecheck",
     "seed-credentials": "node scripts/seed-credentials.mjs",
     "verify-notes": "node .agents/skills/hx-agent-notes/scripts/verify-all.ts",
+    "check:drift": "node scripts/check-drift.mjs",
+    "check:drift:strict": "node scripts/check-drift.mjs --strict",
     "verify-notes:staged": "node .agents/skills/hx-agent-notes/scripts/verify-all.ts --staged",
     "verify-notes:tree": "node .agents/skills/hx-agent-notes/scripts/verify-tree.ts",
     "verify-notes:format": "node .agents/skills/hx-agent-notes/scripts/verify-format.ts",
