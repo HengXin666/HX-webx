@@ -164,11 +164,13 @@ export class Watchdog implements OpsHooks {
     // 探活失败不直接当崩溃：交给下面的 evaluate 走正常的崩溃/熔断记账，
     // 免得慢启动的基建服务刚起就被判死。
     let view = this.deps.control.buildRunView(svc, false);
-    if (run.daemonized && svc.critical === true) {
+    // 基建级服务一律探端口，不只守护化的那些：外层进程在（pid 可查）不代表里层在，
+    // hx-pxy 的 nsenter 外壳活着而 run.sh 早退，pid 判活看不出任何异常。
+    if (svc.critical === true) {
       const online = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 1500);
       view = this.deps.control.buildRunView(svc, online);
       // 端口确实不通 -> 把"声称在跑"改判成失败，evaluate 才看得见它
-      if (!online && view.state === 'running') {
+      if (!online && view.state !== 'running') {
         this.deps.runtime.patch(svc.name, { state: 'failed', exitAt: Date.now() });
         view = this.deps.control.buildRunView(svc, false);
       }

@@ -59,7 +59,7 @@ export interface RegisteredService {
 }
 
 /** 托管运行状态（派生状态，不是声明） */
-export type RunState = 'running' | 'stopped' | 'failed';
+export type RunState = 'running' | 'stopped' | 'failed' | 'degraded';
 
 /**
  * 面板托管的一次运行记录 —— 落盘 `data/runtime.json`。

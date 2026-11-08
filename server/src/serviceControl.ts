@@ -162,7 +162,12 @@ export class ServiceControl {
         note = '进程已不存在（服务端重启或进程自行退出）';
       } else {
         state = run.state;
-        if (state === 'running' && !probedOnline) note = '进程在，但健康检查尚未通过';
+        // 外层进程活着不等于服务活着: nsenter 之类的包装进程会一直挂着,
+        // 里面真正干活的子进程死了却查不到。健康探针失败时不许再说「运行中」。
+        if (state === 'running' && !probedOnline) {
+          state = 'degraded';
+          note = '外层进程在，但健康检查未通过：里层服务可能已退出，端口不再响应';
+        }
       }
     }
 
