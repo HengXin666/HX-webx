@@ -1,12 +1,4 @@
-/**
- * 复制给 AI 的接入提示词 —— 独立成模块的理由是**它是一份会随能力增长的契约文本**：
- * 每新增一个能力（服务组、自启、崩溃看护…）都要在这里加一条，写在 `App.tsx` 里会让
- * 页面文件被一段越来越长的字符串撑爆，而这段文案与任何页面逻辑都无关。
- *
- * 权威文档是服务端 `docs/AI-INTEGRATION.md`；这里只保留「最短够用」的那些要点 ——
- * 提示词太长反而没人读。
- */
-/** 一段简短提示词：告诉 AI 「接入 HX-Webx」，具体细节让 AI 需要时再看完整文档 */
+// Prompt copied for AI agents; the full contract is docs/AI-INTEGRATION.md
 export const AI_PROMPT = `【接入 HX-Webx 本地服务注册中心】
 你启动本地服务后，请通过 HTTP API 把它注册到 HX-Webx，我就能在面板上看到/访问它。
 关键点（细节见服务端 docs/AI-INTEGRATION.md，用到时再查）：
