@@ -9,11 +9,12 @@ import { Switch } from '@hx/ui/ui/switch';
 import { StatefulButton } from '@hx/ui/interactions';
 import { Search } from 'lucide-react';
 import { quiet, runWatchdog, setWatchdog } from '../../data/actions';
-import { useCore } from '../../data/hooks';
+import { CORE_PERIOD, useCore } from '../../data/hooks';
+import { useResource } from '../../data/store';
 import { fmtClock, fmtTime } from '../../domain/format';
 import { href, serviceHref } from '../../route';
 import { Link, navigate, useQuery } from '../../router';
-import type { OpsWatchdogItem, ServiceView } from '../../types';
+import type { OpsWatchdogItem, OpsWatchdogResponse, ServiceView } from '../../types';
 import { EmptyState, Hint, LinkButton, Loading, PageHeader, Section } from '../../ui/kit';
 
 function rank(i: OpsWatchdogItem): number {
@@ -39,7 +40,11 @@ function StateCell({ item, svc }: { item: OpsWatchdogItem; svc?: ServiceView }) 
 }
 
 export function WatchdogPage() {
-  const { watchdog: ops, services, loading } = useCore();
+  const { services } = useCore();
+  // Per-service watchdog rows are not in the snapshot; they are read only while this page is open
+  const full = useResource<OpsWatchdogResponse>('watchdogFull', CORE_PERIOD);
+  const ops = full.data;
+  const loading = full.loading;
   const [query, setQuery] = useQuery();
   const q = (query.get('q') ?? '').trim().toLowerCase();
   const byName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
@@ -99,7 +104,7 @@ export function WatchdogPage() {
         description={`每 ${Math.round((ops?.intervalMs ?? 5000) / 1000)}s 巡检: 异常退出自动重启; 1 分钟连崩 3 次熔断, 接连熔断则停用看护. 手动停止的服务不会被回拉`}
         actions={
           <>
-            <LinkButton to={href({ page: 'notifications' })} size="sm" variant="ghost">
+            <LinkButton to={href({ page: 'notifications', tab: 'channels' })} size="sm" variant="ghost">
               通知
             </LinkButton>
             <StatefulButton size="sm" variant="outline" action={runWatchdog} pendingLabel="巡检中">

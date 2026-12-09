@@ -3,26 +3,33 @@ import { Badge } from '@hx/ui/ui/badge';
 import { Button } from '@hx/ui/ui/button';
 import { CopyField } from '@hx/ui/ui/copy-field';
 import { Code } from 'lucide-react';
+import { useNow } from '../../data/hooks';
+import { uptimeSec } from '../../data/snapshot';
+import { useResource } from '../../data/store';
 import { fmtDuration, fmtTime } from '../../domain/format';
 import { healthView, respawnView, SOURCE_LABEL } from '../../domain/runState';
 import { proxyUrl, serviceDirectUrl } from '../../directUrl';
 import { groupHref, href } from '../../route';
 import { Link } from '../../router';
-import type { ServiceView } from '../../types';
+import type { LogResult, ServiceView } from '../../types';
 import { MetaList, Section, StatusBadge } from '../../ui/kit';
 
 export function ServiceOverviewTab({ svc }: { svc: ServiceView }) {
   const run = svc.run;
   const rs = respawnView(run.respawn);
   const full = svc.startCommand ? `cd ${svc.workdir ?? '.'} && ${svc.startCommand}` : '';
+  const now = useNow(5000, run.state === 'running');
+  // The exit log is read only while a failed service is on screen; the snapshot does not carry log tails
+  const exitLog = useResource<LogResult>(run.state === 'failed' ? `logs/${svc.name}?tail=40` : null, 10_000);
+  const recentLog = (exitLog.data?.content ?? '').trim();
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="flex min-w-0 flex-col gap-4">
-        {run.state === 'failed' && run.recentLog.trim() && (
+        {run.state === 'failed' && recentLog && (
           <Alert variant="destructive">
             <AlertTitle>进程已退出, 日志末尾</AlertTitle>
             <AlertDescription>
-              <CopyField value={run.recentLog.trim()} multiline maxHeight={220} variant="ghost" size="sm" className="mt-2 w-full" />
+              <CopyField value={recentLog} multiline maxHeight={220} variant="ghost" size="sm" className="mt-2 w-full" />
             </AlertDescription>
           </Alert>
         )}
@@ -58,7 +65,7 @@ export function ServiceOverviewTab({ svc }: { svc: ServiceView }) {
           <MetaList
             rows={[
               ['健康', <StatusBadge view={healthView(svc)} />],
-              ['运行', run.state === 'running' ? `PID ${run.pid ?? '—'} · 已运行 ${fmtDuration(run.uptimeSec)}` : run.state === 'unmanaged' ? '未托管' : run.state],
+              ['运行', run.state === 'running' ? `PID ${run.pid ?? '—'} · 已运行 ${fmtDuration(uptimeSec(run.startedAt, now))}` : run.state === 'unmanaged' ? '未托管' : run.state],
               run.note ? ['说明', run.note] : null,
               [
                 '看护',

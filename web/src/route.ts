@@ -3,10 +3,17 @@
 export const SERVICE_TABS = ['overview', 'logs', 'config', 'resources', 'events'] as const;
 export const MONITOR_TABS = ['resources', 'watchdog', 'ports'] as const;
 export const SETTINGS_SECTIONS = ['general', 'credentials', 'ai', 'about'] as const;
+export const NOTIFY_TABS = ['center', 'channels', 'rules', 'quiet'] as const;
+export const AUTOSTART_TABS = ['overview', 'plan', 'boots'] as const;
 
 export type ServiceTab = (typeof SERVICE_TABS)[number];
 export type MonitorTab = (typeof MONITOR_TABS)[number];
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export type NotifyTab = (typeof NOTIFY_TABS)[number];
+export type AutostartTab = (typeof AUTOSTART_TABS)[number];
+
+// /notifications/channels/new opens the editor for a channel that does not exist yet
+export const NEW_CHANNEL = 'new';
 
 export type Route =
   | { page: 'overview' }
@@ -19,8 +26,10 @@ export type Route =
   | { page: 'group-edit'; name: string }
   | { page: 'monitor'; tab: MonitorTab }
   | { page: 'events' }
-  | { page: 'notifications' }
-  | { page: 'autostart' }
+  | { page: 'notifications'; tab: NotifyTab }
+  | { page: 'notify-channel'; id: string }
+  | { page: 'autostart'; tab: AutostartTab }
+  | { page: 'autostart-boot'; at: number }
   | { page: 'reminders' }
   | { page: 'reminder-new' }
   | { page: 'reminder-edit'; id: string }
@@ -78,10 +87,22 @@ export function parsePath(pathname: string): Parsed {
       return { route: { page: 'monitor', tab: 'watchdog' }, canonical: false };
     case 'events':
       return exact({ page: 'events' }, 1);
-    case 'notifications':
-      return exact({ page: 'notifications' }, 1);
-    case 'autostart':
-      return exact({ page: 'autostart' }, 1);
+    case 'notifications': {
+      if (b === 'channels' && c !== undefined) return exact({ page: 'notify-channel', id: c }, 3);
+      const tab = oneOf(NOTIFY_TABS, b);
+      return { route: { page: 'notifications', tab: tab ?? 'center' }, canonical: tab !== undefined && segs.length === 2 };
+    }
+    case 'autostart': {
+      if (b === undefined) return exact({ page: 'autostart', tab: 'overview' }, 1);
+      if (b === 'boots' && c !== undefined) {
+        const at = Number(c);
+        if (Number.isSafeInteger(at) && at > 0 && String(at) === c) return exact({ page: 'autostart-boot', at }, 3);
+        return { route: { page: 'autostart', tab: 'boots' }, canonical: false };
+      }
+      const tab = oneOf(AUTOSTART_TABS, b);
+      if (tab === undefined || tab === 'overview') return { route: { page: 'autostart', tab: 'overview' }, canonical: false };
+      return exact({ page: 'autostart', tab }, 2);
+    }
     case 'reminders':
       if (b === undefined) return exact({ page: 'reminders' }, 1);
       if (b === 'new') return exact({ page: 'reminder-new' }, 2);
@@ -121,9 +142,13 @@ export function pathOf(route: Route): string {
     case 'events':
       return '/events';
     case 'notifications':
-      return '/notifications';
+      return `/notifications/${route.tab}`;
+    case 'notify-channel':
+      return `/notifications/channels/${enc(route.id)}`;
     case 'autostart':
-      return '/autostart';
+      return route.tab === 'overview' ? '/autostart' : `/autostart/${route.tab}`;
+    case 'autostart-boot':
+      return `/autostart/boots/${route.at}`;
     case 'reminders':
       return '/reminders';
     case 'reminder-new':

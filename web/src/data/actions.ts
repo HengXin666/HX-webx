@@ -20,9 +20,10 @@ import type {
 import { enc, get, send } from './api';
 import { invalidate } from './store';
 
-const CORE = ['services', 'groups', 'watchdog', 'autostart', 'info'];
+// One snapshot feeds every core key; the page extras that mirror the same state are refetched with it
+export const CORE = ['services', 'watchdogFull', 'groupDecls', 'autostartBoots', 'autostartPlan'];
 
-async function run<T>(fn: () => Promise<T>, fail: string, keys: string[] = CORE): Promise<T> {
+export async function run<T>(fn: () => Promise<T>, fail: string, keys: string[] = CORE): Promise<T> {
   try {
     return await fn();
   } catch (e) {
@@ -141,22 +142,6 @@ export const deleteGroup = (name: string) =>
     toast.info(`已删除服务组 ${name}`, { description: '成员进程未受影响' });
   }, '删除失败');
 
-// Re-saves the whole group: the group is one declaration and the server copy after refetch is the truth
-export const setGroupAutostart = (g: ServiceGroupView, next: boolean) =>
-  run(async () => {
-    await send('POST', '/api/groups', {
-      name: g.name,
-      title: g.title,
-      description: g.description,
-      order: g.order,
-      members: g.members,
-      autostart: next,
-      source: 'manual',
-    } satisfies GroupRequest);
-    if (next) toast.success(`已开启 ${g.name} 的开机自启`, { description: '面板下次被拉起时会按顺序把这组服务一并带起来' });
-    else toast.info(`已关闭 ${g.name} 的开机自启`, { description: '不再自动拉起; 已经在跑的服务不受影响' });
-  }, '保存自启开关失败');
-
 export const runAutostart = () =>
   run(async () => {
     const r = await send<AutostartRunResult>('POST', '/api/autostart/run', {});
@@ -176,12 +161,6 @@ export const runWatchdog = () =>
     const r = await send<{ acted: number }>('POST', '/api/ops/watchdog/tick', {});
     toast.info(r.acted > 0 ? `本轮巡检处理了 ${r.acted} 个服务` : '本轮巡检没有需要处理的服务');
   }, '巡检失败', [...CORE, 'events*']);
-
-export const testNotify = () =>
-  run(async () => {
-    const r = await send<{ ok: boolean; source?: string }>('POST', '/api/ops/notify/test', {});
-    toast.success('测试通知已发送', { description: `通道来源进程 ${r.source ?? '未知'}` });
-  }, '测试通知失败', ['events*']);
 
 export const sampleResources = () =>
   run(async () => {

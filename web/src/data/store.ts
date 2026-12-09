@@ -1,5 +1,6 @@
 // The one polling loop: a single timer, paused while the tab is hidden, slowed to IDLE_PERIOD after IDLE_AFTER without input,
-// refetched on focus, with in-flight requests deduplicated. Views subscribe to keys with a period; unsubscribed keys are not fetched (.agents/notes/implemented/architecture/2026-12-10-web-platform-ia-and-data-layer.md)
+// refetched on focus, with in-flight requests deduplicated. An unchanged answer (304) only moves the fetch time, so subscribers
+// do not re-render. Views subscribe to keys with a period; unsubscribed keys are not fetched (.agents/notes/implemented/architecture/2026-12-10-web-platform-ia-and-data-layer.md)
 import { useCallback, useId, useSyncExternalStore } from 'react';
 import { planFetch } from './sources';
 
@@ -15,6 +16,9 @@ export interface Snapshot<T = unknown> {
 interface Entry {
   snap: Snapshot;
   stale: boolean;
+  fetchedAt: number;
+  // Set by invalidate; an answer to a request sent before it does not clear stale, so a mutation is never lost to a poll in flight
+  invalidatedAt: number;
   periods: Map<string, number>;
   listeners: Set<() => void>;
 }
@@ -27,7 +31,7 @@ let lastInput = Date.now();
 function entry(key: string): Entry {
   let e = entries.get(key);
   if (!e) {
-    e = { snap: { at: 0 }, stale: true, periods: new Map(), listeners: new Set() };
+    e = { snap: { at: 0 }, stale: true, fetchedAt: 0, invalidatedAt: 0, periods: new Map(), listeners: new Set() };
     entries.set(key, e);
   }
   return e;
@@ -41,7 +45,7 @@ function periodOf(e: Entry, now: number): number {
 function dueIn(e: Entry, now: number): number {
   if (e.periods.size === 0) return Infinity;
   if (e.stale) return 0;
-  return e.snap.at + periodOf(e, now) - now;
+  return e.fetchedAt + periodOf(e, now) - now;
 }
 
 function schedule(): void {
@@ -53,11 +57,16 @@ function schedule(): void {
   if (next !== Infinity) timer = setTimeout(tick, Math.max(0, next));
 }
 
-function publish(key: string, snap: Snapshot): void {
+function publish(key: string, snap: Snapshot, sentAt = snap.at): void {
   const e = entry(key);
   e.snap = snap;
-  e.stale = false;
+  settle(e, snap.at, sentAt);
   for (const l of e.listeners) l();
+}
+
+function settle(e: Entry, at: number, sentAt: number): void {
+  e.fetchedAt = at;
+  e.stale = e.invalidatedAt > sentAt;
 }
 
 function tick(): void {
@@ -66,14 +75,21 @@ function tick(): void {
   for (const plan of planFetch(due)) {
     if (inflight.has(plan.id)) continue;
     inflight.add(plan.id);
+    const sentAt = Date.now();
     plan
       .run()
       .then(
         (values) => {
-          for (const k of plan.keys) publish(k, { data: values[k], at: Date.now() });
+          const at = Date.now();
+          for (const k of plan.keys) {
+            const e = entry(k);
+            if (values) publish(k, { data: values[k], at }, sentAt);
+            else if (e.snap.error) publish(k, { data: e.snap.data, at }, sentAt);
+            else settle(e, at, sentAt);
+          }
         },
         (err: Error) => {
-          for (const k of plan.keys) publish(k, { ...entry(k).snap, error: err.message, at: Date.now() });
+          for (const k of plan.keys) publish(k, { ...entry(k).snap, error: err.message, at: Date.now() }, sentAt);
         },
       )
       .finally(() => {
@@ -87,13 +103,16 @@ function tick(): void {
 // Marks keys (exact, or prefix when ending with *) stale and fetches the subscribed ones now
 export function invalidate(...keys: string[]): void {
   for (const [k, e] of entries) {
-    if (keys.some((p) => (p.endsWith('*') ? k.startsWith(p.slice(0, -1)) : k === p))) e.stale = true;
+    if (keys.some((p) => (p.endsWith('*') ? k.startsWith(p.slice(0, -1)) : k === p))) {
+      e.stale = true;
+      e.invalidatedAt = Date.now();
+    }
   }
   schedule();
 }
 
 function onWake(): void {
-  for (const e of entries.values()) if (e.periods.size > 0 && Date.now() - e.snap.at > 1000) e.stale = true;
+  for (const e of entries.values()) if (e.periods.size > 0 && Date.now() - e.fetchedAt > 1000) e.stale = true;
   schedule();
 }
 

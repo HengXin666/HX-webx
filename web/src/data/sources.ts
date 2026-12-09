@@ -1,18 +1,24 @@
-// Which request feeds which store key. Swapping the core keys to one /api/snapshot call is a change to planFetch only
-import { enc, get } from './api';
+// Which request feeds which store key. Every core key comes from one GET /api/snapshot with If-None-Match; a 304 leaves the
+// store untouched so nothing re-renders. Other keys are page extras fetched only while a view subscribes to them
+import type { Snapshot } from '../platformTypes';
+import { enc, get, getIfChanged } from './api';
+import { CORE_KEYS, coreValues } from './snapshot';
 
-export const CORE_KEYS = ['services', 'groups', 'info', 'watchdog', 'autostart'] as const;
+export { CORE_KEYS };
 
 const URLS: Record<string, string> = {
-  services: '/api/services',
-  groups: '/api/groups',
-  info: '/api/info',
-  watchdog: '/api/ops/watchdog',
-  autostart: '/api/autostart',
+  infoFull: '/api/info',
+  watchdogFull: '/api/ops/watchdog',
+  groupDecls: '/api/groups',
   reminders: '/api/reminders',
   resources: '/api/ops/resources',
   credentials: '/api/credentials',
   coverage: '/api/credentials/coverage',
+  notifyConfig: '/api/notify/config',
+  notifyCenter: '/api/notify/center?limit=200',
+  autostartPlan: '/api/autostart/plan',
+  autostartBoots: '/api/autostart/boots?limit=100',
+  autostartHost: '/api/autostart/host',
 };
 
 // Parametric keys: events?<qs>, logs/<name>?tail=N, resources/<name>, port/<n>
@@ -29,12 +35,26 @@ function urlOf(key: string): string {
 
 export interface FetchPlan {
   id: string;
-  keys: string[];
-  run: () => Promise<Record<string, unknown>>;
+  keys: readonly string[];
+  // null means unchanged since the last answer
+  run: () => Promise<Record<string, unknown> | null>;
 }
 
+let etag: string | null = null;
+
+async function fetchSnapshot(): Promise<Record<string, unknown> | null> {
+  const r = await getIfChanged<Snapshot>('/api/snapshot', etag);
+  if (r === null) return null;
+  etag = r.etag;
+  return coreValues(r.data);
+}
+
+const CORE = new Set<string>(CORE_KEYS);
+
 export function planFetch(keys: string[]): FetchPlan[] {
-  return keys.map((key) => ({ id: key, keys: [key], run: async () => ({ [key]: await get(urlOf(key)) }) }));
+  const plans: FetchPlan[] = keys.filter((k) => !CORE.has(k)).map((key) => ({ id: key, keys: [key], run: async () => ({ [key]: await get(urlOf(key)) }) }));
+  if (keys.some((k) => CORE.has(k))) plans.unshift({ id: 'snapshot', keys: CORE_KEYS, run: fetchSnapshot });
+  return plans;
 }
 
 export const eventsKey = (q: { limit?: number; level?: string; service?: string; day?: string }) => {

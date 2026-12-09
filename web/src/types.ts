@@ -1,8 +1,9 @@
 // Wire types of the panel API, a front-end copy of server/src/types.ts
+import type { DeployFields, DeployFieldsInput, SnapshotService } from './platformTypes';
 
 export type Source = 'ai' | 'manual' | 'cli';
 
-export interface RegisteredService {
+export interface RegisteredService extends DeployFields {
   name: string;
   host: string;
   port: number;
@@ -59,15 +60,8 @@ export interface RunView {
   respawn?: RespawnState;
 }
 
-export interface ServiceRuntime {
-  name: string;
-  online: boolean;
-  lastCheckedAt: number | null;
-  failCount: number;
-  run: RunView;
-}
-
-export type ServiceView = RegisteredService & ServiceRuntime & { groups: string[] };
+// The panel reads services from /api/snapshot, which leaves out uptimeSec, lastCheckedAt and recentLog
+export type ServiceView = SnapshotService;
 
 export interface ApiResponse<T> {
   ok: boolean;
@@ -103,6 +97,10 @@ export interface RegisterRequest {
   source?: Source;
   ttlMs?: number;
   critical?: boolean;
+  env?: DeployFieldsInput['env'];
+  preStart?: DeployFieldsInput['preStart'];
+  stopTimeoutMs?: DeployFieldsInput['stopTimeoutMs'];
+  readyTimeoutMs?: DeployFieldsInput['readyTimeoutMs'];
 }
 
 // The name is the registry key and lives in the URL; the body replaces every other field
@@ -193,7 +191,10 @@ export interface GroupMemberView {
   respawn?: RespawnState;
 }
 
-export interface ServiceGroupView extends ServiceGroup {
+// Built on the client from the snapshot; description and source come from /api/groups only on the pages that show them
+export interface ServiceGroupView extends Omit<ServiceGroup, 'description' | 'source' | 'createdAt' | 'updatedAt'> {
+  description?: string;
+  source?: Source;
   membersView: GroupMemberView[];
   total: number;
   onlineCount: number;

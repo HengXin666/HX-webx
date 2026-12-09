@@ -2,7 +2,8 @@
 // Only things the watchdog cannot fix are listed; stopped-on-purpose and self-healing services are not, or the list never empties
 // and gets ignored. Services failing for the same reason are merged into one row for the same reason
 import { href, serviceHref, groupHref } from '../route';
-import type { OpsWatchdogResponse, ServerInfo, ServiceGroupView, ServiceView } from '../types';
+import type { NotifyConfigView, SnapshotServer, WatchdogSummary } from '../platformTypes';
+import type { ServiceGroupView, ServiceView } from '../types';
 import { isSelfHealing } from './health';
 
 export type AttentionLevel = 'error' | 'warn' | 'info';
@@ -21,8 +22,11 @@ export interface AttentionItem {
 export interface AttentionInput {
   services: ServiceView[];
   groups: ServiceGroupView[];
-  info: ServerInfo | null;
-  ops: OpsWatchdogResponse | null;
+  info: (SnapshotServer & { execReason?: string }) | null;
+  watchdog: Pick<WatchdogSummary, 'enabled'> | null;
+  // Loaded lazily; until then the desktop-channel row is simply not computed
+  notify: NotifyConfigView | null;
+  now?: number;
 }
 
 const WATCHDOG = href({ page: 'monitor', tab: 'watchdog' });
@@ -42,9 +46,8 @@ interface Bucket {
   services: ServiceView[];
 }
 
-export function computeAttention({ services, groups, info, ops }: AttentionInput): AttentionItem[] {
+export function computeAttention({ services, groups, info, watchdog, notify, now = Date.now() }: AttentionInput): AttentionItem[] {
   const items: AttentionItem[] = [];
-  const now = Date.now();
 
   if (info?.execMode === 'unavailable') {
     items.push({
@@ -64,7 +67,7 @@ export function computeAttention({ services, groups, info, ops }: AttentionInput
       to: href({ page: 'settings', section: 'about' }),
     });
   }
-  if (ops && !ops.enabled) {
+  if (watchdog && !watchdog.enabled) {
     items.push({
       id: 'env:watchdog-off',
       level: 'warn',
@@ -73,13 +76,16 @@ export function computeAttention({ services, groups, info, ops }: AttentionInput
       to: WATCHDOG,
     });
   }
-  if (ops && !ops.notify.available) {
+  // Desktop unreachable only matters when it is the one channel that would carry an alert
+  const desktopOn = notify?.channels.some((c) => c.type === 'desktop' && c.enabled);
+  const otherOn = notify?.channels.some((c) => c.type === 'webhook' && c.enabled);
+  if (notify && desktopOn && !otherOn && !notify.desktop.available) {
     items.push({
       id: 'env:notify',
       level: 'warn',
-      title: '桌面通知不可用',
-      detail: `${ops.notify.reason ?? '未探测到桌面会话'}; 崩溃与熔断不会被推送, 但看护仍照常自愈`,
-      to: href({ page: 'notifications' }),
+      title: '桌面通知不可用, 也没有启用其他通知渠道',
+      detail: `${notify.desktop.reason ?? '未探测到桌面会话'}; 崩溃与熔断不会被推送 (看护仍照常自愈). 加一个 webhook 渠道就能在手机上收到`,
+      to: href({ page: 'notifications', tab: 'channels' }),
     });
   }
 

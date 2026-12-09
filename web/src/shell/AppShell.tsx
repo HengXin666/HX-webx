@@ -22,7 +22,8 @@ import {
 import { LogOut, Server } from 'lucide-react';
 import { countByLevel, watchdogAlertCount } from '../domain/attention';
 import { fmtDuration } from '../domain/format';
-import { useAttention, useReminders } from '../data/hooks';
+import { useAttention, useAutostartSummary, useNotifySummary, useNow, useReminders } from '../data/hooks';
+import { uptimeSec } from '../data/snapshot';
 import type { Route } from '../route';
 import { Link } from '../router';
 import { Hint } from '../ui/kit';
@@ -43,22 +44,26 @@ export function AppShell({
   onLogout: () => void;
   children: ReactNode;
 }) {
-  const { attention, services, groups, info, error } = useAttention();
+  const { attention, services, info, error } = useAttention();
   const reminders = useReminders();
+  const notify = useNotifySummary();
+  const autostart = useAutostartSummary();
+  const now = useNow(30_000);
   const online = services.filter((s) => s.online).length;
 
   const badges = useMemo<Record<BadgeKey, ReactNode>>(() => {
     const c = countByLevel(attention);
     const wd = watchdogAlertCount(attention);
-    const auto = groups.filter((g) => g.autostart).length;
+    const auto = autostart?.planItems ?? 0;
     return {
       attention: c.error > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{c.error}</Badge> : null,
       services: services.length > 0 ? `${online}/${services.length}` : null,
       watchdog: wd > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{wd}</Badge> : null,
+      unread: notify && notify.unread > 0 ? <Badge variant="secondary" className="h-5 px-1.5">{notify.unread > 99 ? '99+' : notify.unread}</Badge> : null,
       autostart: auto > 0 ? auto : null,
       reminders: reminders.data?.items.length || null,
     };
-  }, [attention, groups, services.length, online, reminders.data]);
+  }, [attention, services.length, online, reminders.data, notify, autostart]);
 
   return (
     <SidebarProvider>
@@ -107,7 +112,7 @@ export function AppShell({
         </SidebarContent>
         <SidebarFooter>
           <div className="px-2 text-xs leading-relaxed text-muted-foreground group-data-[collapsible=icon]:hidden">
-            <div>面板已运行 {fmtDuration(info?.uptimeSec)}</div>
+            <div>面板已运行 {fmtDuration(uptimeSec(info?.startedAt, now))}</div>
             <div>{session.local ? '本机 (免登录)' : `已登录: ${session.username ?? '—'}`}</div>
           </div>
           {!session.local && (
@@ -139,7 +144,7 @@ export function AppShell({
                 {online}/{services.length} 在线
               </Badge>
             )}
-            <Bell items={attention} />
+            <Bell attention={attention} notify={notify} />
             <ThemeMenu />
           </div>
         </header>

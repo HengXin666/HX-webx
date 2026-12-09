@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { AlarmClock, Bell, Cpu, LayoutDashboard, Layers, Plug, Power, ScrollText, Server, Settings, ShieldCheck } from 'lucide-react';
 import { href, type Route } from '../route';
 
-export type BadgeKey = 'attention' | 'services' | 'watchdog' | 'autostart' | 'reminders';
+export type BadgeKey = 'attention' | 'services' | 'watchdog' | 'unread' | 'autostart' | 'reminders';
 
 export interface NavItem {
   label: string;
@@ -33,13 +33,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     label: '事件与通知',
     items: [
       { label: '事件', to: href({ page: 'events' }), icon: ScrollText, match: (r) => r.page === 'events' },
-      { label: '通知', to: href({ page: 'notifications' }), icon: Bell, match: (r) => r.page === 'notifications' },
+      { label: '通知', to: href({ page: 'notifications', tab: 'center' }), icon: Bell, match: (r) => r.page === 'notifications' || r.page === 'notify-channel', badge: 'unread' },
     ],
   },
   {
     label: '本机',
     items: [
-      { label: '自启动', to: href({ page: 'autostart' }), icon: Power, match: (r) => r.page === 'autostart', badge: 'autostart' },
+      { label: '自启动', to: href({ page: 'autostart', tab: 'overview' }), icon: Power, match: (r) => r.page.startsWith('autostart'), badge: 'autostart' },
       { label: '提醒', to: href({ page: 'reminders' }), icon: AlarmClock, match: (r) => r.page.startsWith('reminder'), badge: 'reminders' },
       { label: '设置', to: href({ page: 'settings', section: 'general' }), icon: Settings, match: (r) => r.page === 'settings' },
     ],
