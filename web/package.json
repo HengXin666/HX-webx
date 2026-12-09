@@ -1,6 +1,6 @@
 {
   "name": "hx-webx-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "HX-Webx 前端面板",
@@ -8,18 +8,17 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "node scripts/typecheck.mjs",
+    "typecheck": "tsc --noEmit -p .",
     "test:route": "esbuild scripts/route.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/route.test.mjs --log-level=error && node node_modules/.cache/route.test.mjs"
   },
   "dependencies": {
     "@hx/ui": "file:../../../HXLoLis/components/HX-UI",
+    "lucide-react": "1.77.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "recharts": "^3.10.1"
+    "sonner": "2.0.8"
   },
   "devDependencies": {
-    "@iconify-json/solar": "^1.2.13",
-    "@iconify/tailwind4": "^1.2.3",
     "@tailwindcss/vite": "^4.1.13",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
