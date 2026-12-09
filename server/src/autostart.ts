@@ -32,8 +32,22 @@ import type { GroupStore } from './groups.js';
 import type { Registry } from './registry.js';
 import type { GroupControl } from './groupControl.js';
 import type { EventStore } from './events.js';
-import type { AutostartMode, AutostartRunResult, GroupActionResult, ServiceGroup } from './types.js';
+import type {
+  AutostartMode,
+  AutostartPlanItem,
+  AutostartRunResult,
+  BootItemResult,
+  BootReport,
+  BootReportItem,
+  GroupActionResult,
+  NotifyAlert,
+  ServiceGroup,
+} from './types.js';
 import { detectHostContext, type HostContext } from './launcher.js';
+import { AutostartPlanStore, BootLog } from './autostartPlan.js';
+import { checkHealth } from './processUtils.js';
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * boot 触发的宽限期：服务端启动后先等这么久再动服务组。
@@ -65,6 +79,8 @@ export interface AutostartDeps {
    * 少一处"这个文件记的和实际发生的不一致"。
    */
   events?: EventStore;
+  /** Alerts for a boot run that left something failed */
+  notify?: (alert: NotifyAlert) => Promise<unknown>;
 }
 
 export class Autostart {
@@ -74,6 +90,8 @@ export class Autostart {
   private readonly host: HostContext;
   private readonly stateFile: string;
   private last: AutostartRunResult | null = null;
+  readonly plan: AutostartPlanStore;
+  readonly boots: BootLog;
   private running = false;
   /** 本轮 boot 编排已尝试次数（宽限期内重试用） */
   private bootAttempts = 0;
@@ -85,6 +103,8 @@ export class Autostart {
     this.host = detectHostContext();
     this.enabled = (process.env.HX_WEBX_AUTOSTART ?? '1') !== 'false';
     this.stateFile = join(deps.dataDir, 'autostart.json');
+    this.plan = new AutostartPlanStore(deps.dataDir);
+    this.boots = new BootLog(deps.dataDir);
 
     if (existsSync('/.dockerenv') || existsSync('/run/.containerenv')) {
       this.mode = 'container-restart-policy';
@@ -129,7 +149,12 @@ export class Autostart {
 
   /** 有没有活要干（面板据此决定要不要显示"自启"这一节） */
   hasWork(): boolean {
-    return this.deps.groups.list().some((g) => g.autostart);
+    return this.currentPlan().items.length > 0;
+  }
+
+  /** The plan as it stands, reconciled with the group flags (this is also the migration) */
+  currentPlan() {
+    return this.plan.get(this.deps.groups.list());
   }
 
   /**
@@ -166,44 +191,92 @@ export class Autostart {
 
     this.running = true;
     try {
+      const runStarted = Date.now();
       const groups = this.deps.groups.list();
       const skippedGroups = groups.filter((g) => !g.autostart).map((g) => g.name);
       const items: GroupActionResult[] = [];
-      for (const g of groups) {
-        if (!g.autostart) continue;
-        // 组内成员可能已被注销：编排名单只认还在注册表里的
-        const planned = g.members.filter((m) => this.deps.registry.has(m));
-        if (planned.length === 0) {
-          items.push({
-            name: g.name,
-            ok: true,
-            items: [],
-            summary: `跳过 ${g.name}: 组内没有可启动的已注册成员`,
-          });
-          continue;
-        }
-        const result = await this.deps.groupControl.startGroup(
-          { ...g, members: planned },
-          { source: 'autostart' },
-        );
+      const report: BootReportItem[] = [];
+      for (const item of this.currentPlan().items) {
+        const { result, line } = await this.runItem(item);
         items.push(result);
+        report.push(line);
         console.log(`[autostart] ${result.summary}`);
       }
       const started = items.reduce((n, r) => n + r.items.filter((i) => i.action === 'started').length, 0);
-      return this.record({
-        at: Date.now(),
+      const note = started > 0 ? `已自启 ${started} 个服务` : '没有需要自启的服务（要么已经在跑, 要么没配启动命令）';
+      const boot: BootReport = {
+        at: runStarted,
         trigger,
-        mode,
-        items,
-        skippedGroups,
-        deferred: false,
-        note: started > 0
-          ? `已自启 ${started} 个服务`
-          : '没有需要自启的服务（要么已经在跑, 要么没配启动命令）',
-      });
+        ok: report.every((r) => r.result === 'started' || r.result === 'skipped'),
+        durationMs: Date.now() - runStarted,
+        note,
+        items: report,
+      };
+      this.boots.append(boot);
+      if (!boot.ok) {
+        const bad = report.filter((r) => r.result !== 'started' && r.result !== 'skipped');
+        await this.deps.notify?.({
+          kind: 'autostart.failed',
+          level: 'error',
+          title: '自启编排有项目未成功',
+          body: bad.map((r) => `${r.name}: ${r.message}`).join('\n'),
+          tag: 'hx-webx:autostart',
+        });
+      }
+      return this.record({ at: Date.now(), trigger, mode, items, skippedGroups, deferred: false, note });
     } finally {
       this.running = false;
     }
+  }
+
+  /** One plan item: optional delay, ordered start through GroupControl, then optional wait for health */
+  private async runItem(item: AutostartPlanItem): Promise<{ result: GroupActionResult; line: BootReportItem }> {
+    if (item.delayMs > 0) await sleep(item.delayMs);
+    const startedAt = Date.now();
+    const group: ServiceGroup | undefined =
+      item.kind === 'group'
+        ? this.deps.groups.get(item.name)
+        : this.deps.registry.has(item.name)
+          ? { name: item.name, members: [item.name], order: 0, autostart: true, source: 'manual', createdAt: 0, updatedAt: 0 }
+          : undefined;
+    const planned = group?.members.filter((m) => this.deps.registry.has(m)) ?? [];
+    const line = (result: BootItemResult, message: string, members: BootReportItem['members'], ready: boolean | null): BootReportItem => ({
+      kind: item.kind, name: item.name, result, startedAt, durationMs: Date.now() - startedAt, delayMs: item.delayMs, ready, message, members,
+    });
+    if (!group || planned.length === 0) {
+      const message = !group ? `${item.kind === 'group' ? '服务组' : '服务'} ${item.name} 不存在` : '组内没有可启动的已注册成员';
+      return { result: { name: item.name, ok: true, items: [], summary: `跳过 ${item.name}: ${message}` }, line: line('missing', message, [], null) };
+    }
+    const result = await this.deps.groupControl.startGroup({ ...group, members: planned }, { source: 'autostart' });
+    const ready = item.waitReady ? await this.waitReady(planned, result, startedAt + item.readyTimeoutMs) : null;
+    const anyFailed = result.items.some((m) => m.action === 'failed');
+    const anyStarted = result.items.some((m) => m.action === 'started');
+    const outcome: BootItemResult = anyFailed
+      ? anyStarted ? 'partial' : 'failed'
+      : ready === false ? 'not_ready' : anyStarted ? 'started' : 'skipped';
+    const message = outcome === 'not_ready' ? `${result.summary}; ${item.readyTimeoutMs / 1000}s 内未全部通过健康检查` : result.summary;
+    return { result, line: line(outcome, message, result.items, ready) };
+  }
+
+  private async waitReady(members: string[], result: GroupActionResult, deadline: number): Promise<boolean> {
+    if (result.items.some((m) => m.action === 'failed')) return false;
+    // Only members this run started and that were not yet answering; skipped ones were judged by GroupControl already
+    const pending = members.filter((n) => {
+      const m = result.items.find((x) => x.name === n);
+      return m?.action === 'started' && m.online !== true;
+    });
+    while (pending.length > 0) {
+      for (const name of [...pending]) {
+        const svc = this.deps.registry.get(name);
+        if (!svc || (await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 1500))) {
+          pending.splice(pending.indexOf(name), 1);
+        }
+      }
+      if (pending.length === 0) return true;
+      if (Date.now() >= deadline) return false;
+      await sleep(1000);
+    }
+    return true;
   }
 
   private record(result: AutostartRunResult): AutostartRunResult {

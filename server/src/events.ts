@@ -18,7 +18,7 @@
  *
  * 决策与取舍见 .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -68,7 +68,11 @@ export type OpsEventType =
   // 超阈值必须进事件流, 否则"什么时候开始吃满内存"只能靠人正好打开资源页才看得到,
   // 而定时监督的价值恰恰在于人不在的时候也留痕.
   | 'resource.cpu_high'
-  | 'resource.mem_high';
+  | 'resource.mem_high'
+  // One redeploy: started, one line per step, finished with the outcome
+  | 'deploy.started'
+  | 'deploy.step'
+  | 'deploy.finished';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 
@@ -116,6 +120,7 @@ export class EventStore {
   private nextId = 1;
   /** 落盘失败只吵一次：事件流本身不该因为磁盘问题把日志刷爆 */
   private warned = false;
+  private listeners: Array<(event: OpsEvent) => void> = [];
 
   constructor(private dataDir: string) {
     mkdirSync(this.dirPath, { recursive: true });
@@ -150,7 +155,29 @@ export class EventStore {
     this.ring.push(event);
     if (this.ring.length > OPS_RING_MAX) this.ring.splice(0, this.ring.length - OPS_RING_MAX);
     this.persist(event);
+    for (const listener of this.listeners) listener(event);
     return event;
+  }
+
+  /** Called after every append; listeners must not throw */
+  subscribe(listener: (event: OpsEvent) => void): void {
+    this.listeners.push(listener);
+  }
+
+  /** Delete day files older than retentionDays; returns the removed days */
+  prune(retentionDays: number, now = Date.now()): string[] {
+    const cutoff = dayStamp(now - retentionDays * 86_400_000);
+    const removed: string[] = [];
+    for (const day of this.days()) {
+      if (day >= cutoff) continue;
+      try {
+        unlinkSync(join(this.dirPath, `events-${day}.jsonl`));
+        removed.push(day);
+      } catch {
+        /* next sweep retries */
+      }
+    }
+    return removed;
   }
 
   private persist(event: OpsEvent): void {
@@ -213,7 +240,7 @@ export class EventStore {
     for (const day of this.days()) {
       try {
         const file = join(this.dirPath, `events-${day}.jsonl`);
-        total += readFileSync(file).length;
+        total += statSync(file).size;
       } catch {
         /* 读不到就不计 */
       }

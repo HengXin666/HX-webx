@@ -223,8 +223,8 @@ Status: implemented
   完全一致: 只碰面板托管过的服务, 手起的服务永不进看护。
 - `runtime.json` 结构从 v1 升到 v2 (新增 `respawn` 字段)。按本仓既有规矩版本不符整份丢弃重建,
   **不做迁移** —— 派生状态本来就要每次启动重新对账, 迁移只会带来"字段半新半旧"的幽灵状态。
-- 事件文件按天切分且**不自动清理**, 需要时可加保留策略; 当前每次写入只是一个 `appendFileSync`,
-  在没有保留策略之前不会悄悄删用户数据。
+- 事件文件按天切分, 超过 `HX_WEBX_RETENTION_DAYS` (默认 30) 天的由 15s 清扫每天删一次;
+  保留策略与通知路由见 .agents/notes/implemented/feature/2026-12-10-server-platform.md。
 
 ## Testing
 

@@ -71,6 +71,8 @@ export interface NotifyResult {
   reason?: string;
   /** 命中去重窗口，主动放弃（不是失败） */
   deduped?: boolean;
+  /** Dropped by the per-minute cap; the hub counts these into a digest line */
+  rateLimited?: boolean;
   /** 用户点选的 action 名（仅 `actions` 模式下有值） */
   selectedAction?: string;
   /** 通知被关闭的方式：`action`（点了按钮）/ `closed`（被关掉）/ `timeout` */
@@ -318,7 +320,7 @@ export class Notifier {
     // 所以绕过是有边界的: 只对**必须人工响应**的通知绕, 不是把限流整个关掉。
     // 频率失控的风险由"提醒间隔下限 1 分钟"单独兜住（见 reminders.ts）。
     if (!needsAction && this.recent.length >= NOTIFY_MAX_PER_MINUTE) {
-      return { ok: false, reason: `已达到每分钟 ${NOTIFY_MAX_PER_MINUTE} 条上限，本条被丢弃` };
+      return { ok: false, rateLimited: true, reason: `已达到每分钟 ${NOTIFY_MAX_PER_MINUTE} 条上限，本条被丢弃` };
     }
 
     const urgency = req.urgency ?? 'normal';
