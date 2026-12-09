@@ -8,6 +8,7 @@ import { HealthMonitor } from '../health.js';
 import { ServiceControl, ServiceError } from '../serviceControl.js';
 import { findProcessOnPort } from '../processUtils.js';
 import type { Autostart } from '../autostart.js';
+import { DeployFieldError, parseDeployFields } from '../deployFields.js';
 import type {
   ApiResponse,
   PortQueryResult,
@@ -108,6 +109,14 @@ function buildServiceEntry(
         ? 'ai'
         : (prev?.source ?? 'ai');
 
+  let deploy;
+  try {
+    deploy = parseDeployFields(body, prev);
+  } catch (err) {
+    if (err instanceof DeployFieldError) throw new ServiceError(400, err.message);
+    throw err;
+  }
+
   return {
     name,
     host,
@@ -133,6 +142,7 @@ function buildServiceEntry(
     critical: body.critical === true ? true : body.critical === false ? false : (prev?.critical ?? isCriticalDefault(name)),
     source,
     ttlMs,
+    ...deploy,
     createdAt: prev?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
   };

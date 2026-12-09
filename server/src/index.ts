@@ -31,6 +31,8 @@ import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
 import { SessionBroker } from './broker.js';
 import { ReminderEngine } from './reminders.js';
+import { Redeployer } from './deploy.js';
+import { createDeployRouter } from './routes/deploy.js';
 import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -95,6 +97,7 @@ const events = new EventStore(DATA_DIR);
 const notifier = new Notifier({ host: detectHostContext() });
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
 const watchdog = new Watchdog({ registry, runtime, control, events, notifier });
+const redeployer = new Redeployer({ control, events });
 control.setHooks(watchdog);
 // 组的批量启停是独立模块（见 groupControl.ts 文件头）：它只调 control 的公开方法，
 // 所以"进程语义只有一处"这条保证没有因为拆分而被打破。
@@ -175,6 +178,9 @@ app.use(
 
 // ---- 服务组 / 自启动 ----
 app.use('/api', createGroupRouter({ groups, registry, health, groupControl, autostart }));
+
+// ---- 重新部署 ----
+app.use('/api', createDeployRouter({ redeployer, registry, health }));
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
 app.use('/api', createOpsRouter({ events, watchdog, notifier, registry }));

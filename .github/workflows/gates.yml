@@ -51,6 +51,7 @@ jobs:
         run: |
           npm run test:reminders
           npm run test:directurl
+          npm run test:deploy
 
       - name: Agent Note gates
         run: npm run verify-notes

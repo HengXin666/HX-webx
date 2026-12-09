@@ -68,7 +68,11 @@ export type OpsEventType =
   // 超阈值必须进事件流, 否则"什么时候开始吃满内存"只能靠人正好打开资源页才看得到,
   // 而定时监督的价值恰恰在于人不在的时候也留痕.
   | 'resource.cpu_high'
-  | 'resource.mem_high';
+  | 'resource.mem_high'
+  // One redeploy: started, one line per step, finished with the outcome
+  | 'deploy.started'
+  | 'deploy.step'
+  | 'deploy.finished';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 
