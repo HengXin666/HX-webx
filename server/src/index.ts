@@ -31,7 +31,9 @@ import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
 import { SessionBroker } from './broker.js';
 import { ReminderEngine } from './reminders.js';
+import { NotifyHub } from './notifyHub.js';
 import { Redeployer } from './deploy.js';
+import { createNotifyRouter } from './routes/notify.js';
 import { createDeployRouter } from './routes/deploy.js';
 import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 
@@ -95,9 +97,12 @@ const broker = new SessionBroker();
 // 而不是把两者揉进一个文件（那会让"判定 / 动作 / 落盘 / 记账"四层重新混在一起）。
 const events = new EventStore(DATA_DIR);
 const notifier = new Notifier({ host: detectHostContext() });
+// Every routed alert (watchdog, redeploy) goes through the hub; reminders keep calling notifier directly
+const hub = new NotifyHub({ dataDir: DATA_DIR, notifier, events });
+const dispatch = (alert: Parameters<NotifyHub['dispatch']>[0]) => hub.dispatch(alert);
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
-const watchdog = new Watchdog({ registry, runtime, control, events, notifier });
-const redeployer = new Redeployer({ control, events });
+const watchdog = new Watchdog({ registry, runtime, control, events, notifier, hub });
+const redeployer = new Redeployer({ control, events, notify: dispatch });
 control.setHooks(watchdog);
 // 组的批量启停是独立模块（见 groupControl.ts 文件头）：它只调 control 的公开方法，
 // 所以"进程语义只有一处"这条保证没有因为拆分而被打破。
@@ -179,7 +184,8 @@ app.use(
 // ---- 服务组 / 自启动 ----
 app.use('/api', createGroupRouter({ groups, registry, health, groupControl, autostart }));
 
-// ---- 重新部署 ----
+// ---- 通知渠道与通知中心 / 重新部署 ----
+app.use('/api', createNotifyRouter(hub));
 app.use('/api', createDeployRouter({ redeployer, registry, health }));
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----

@@ -120,6 +120,7 @@ export class EventStore {
   private nextId = 1;
   /** 落盘失败只吵一次：事件流本身不该因为磁盘问题把日志刷爆 */
   private warned = false;
+  private listeners: Array<(event: OpsEvent) => void> = [];
 
   constructor(private dataDir: string) {
     mkdirSync(this.dirPath, { recursive: true });
@@ -154,7 +155,13 @@ export class EventStore {
     this.ring.push(event);
     if (this.ring.length > OPS_RING_MAX) this.ring.splice(0, this.ring.length - OPS_RING_MAX);
     this.persist(event);
+    for (const listener of this.listeners) listener(event);
     return event;
+  }
+
+  /** Called after every append; listeners must not throw */
+  subscribe(listener: (event: OpsEvent) => void): void {
+    this.listeners.push(listener);
   }
 
   /** Delete day files older than retentionDays; returns the removed days */

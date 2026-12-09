@@ -1,5 +1,5 @@
 // Wire and on-disk shapes of the server platform features; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
-import type { OpsEventLevel } from './events.js';
+import type { OpsEvent, OpsEventLevel } from './events.js';
 
 /** Optional deploy fields on a registry entry; absent means the built-in default */
 export interface DeployFields {
@@ -43,4 +43,84 @@ export interface NotifyAlert {
   service?: string;
   /** Dedupe key; the same tag within the dedupe window is sent once */
   tag: string;
+}
+
+export interface DesktopChannel {
+  id: 'desktop';
+  type: 'desktop';
+  name: string;
+  enabled: boolean;
+}
+
+export type WebhookMethod = 'POST' | 'PUT' | 'GET';
+
+export interface WebhookChannel {
+  id: string;
+  type: 'webhook';
+  name: string;
+  enabled: boolean;
+  /** May carry {{placeholders}}, URL-encoded on send */
+  url: string;
+  method: WebhookMethod;
+  headers: Record<string, string>;
+  /** JSON text with {{title}} {{body}} {{level}} {{kind}} {{service}} {{at}} {{host}}; empty means a default JSON body */
+  bodyTemplate?: string;
+}
+
+export type NotifyChannel = DesktopChannel | WebhookChannel;
+
+/** Webhook as returned by GET: url and header values are masked */
+export type MaskedWebhookChannel = Omit<WebhookChannel, 'url'> & { urlMasked: string };
+export type MaskedChannel = DesktopChannel | MaskedWebhookChannel;
+
+export interface RouteRule {
+  /** Alert kinds: '*', an exact kind, or a prefix ending in '.*' */
+  kinds: string[];
+  minLevel: NotifyLevel;
+  channels: string[];
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  /** HH:MM in timezone; start after end means the window crosses midnight */
+  start: string;
+  end: string;
+  /** IANA zone */
+  timezone: string;
+  /** Let error-level alerts through during quiet hours */
+  allowErrors: boolean;
+}
+
+/** data/notify.json */
+export interface NotifyConfig {
+  version: 1;
+  channels: NotifyChannel[];
+  rules: RouteRule[];
+  quietHours: QuietHours;
+  center: { lastReadAt: number };
+}
+
+/** GET /api/notify/config */
+export interface NotifyConfigView {
+  channels: MaskedChannel[];
+  rules: RouteRule[];
+  quietHours: QuietHours;
+  quietNow: boolean;
+  desktop: { available: boolean; reason?: string; source?: string };
+}
+
+export interface ChannelSendResult {
+  channel: string;
+  ok: boolean;
+  reason?: string;
+  rateLimited?: boolean;
+  deduped?: boolean;
+  status?: number;
+}
+
+/** GET /api/notify/center */
+export interface NotifyCenterView {
+  lastReadAt: number;
+  unread: number;
+  items: OpsEvent[];
 }

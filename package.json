@@ -28,7 +28,8 @@
     "notes:board": "node .agents/skills/hx-agent-notes/scripts/build-board.ts --init board.html",
     "test:reminders": "node server/test/reminders.test.mjs",
     "test:directurl": "node server/test/directurl.test.mjs",
-    "test:deploy": "node server/test/deploy.test.mjs"
+    "test:deploy": "node server/test/deploy.test.mjs",
+    "test:notify": "node server/test/notify.test.mjs"
   },
   "keywords": [
     "service-discovery",

@@ -48,8 +48,20 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 - `POST /api/services/:name/redeploy {pull?}`: `git pull --ff-only` → preStart → 停止 → 启动 (跳过 preStart)。
   **构建在停止之前**: 构建失败时旧实例原样在跑。每步一条 `deploy.step`, 首尾 `deploy.started` / `deploy.finished`, 失败发 `deploy.failed`。
 
+### 四、通知: 渠道 + 路由 + 免打扰 + 汇总 + 已读游标 (notifyConfig.ts, notifyHub.ts, routes/notify.ts)
+
+- 渠道: 固定的 `desktop` (原 Notifier) 加任意个通用 webhook (url, method, headers, JSON body 模板), ntfy / Telegram / Gotify 都是一个模板。
+- 路由规则: `kinds x minLevel -> channels`, kind 支持 `*` 与 `service.*` 前缀。默认配置 = 以前的行为 (一切发桌面)。
+- 免打扰: 时段内不发 (可选放行 error), 但照样写 `notify.skipped` 事件; 按 IANA 时区算, 因为容器默认 UTC。
+- 被每分钟上限丢掉的条数记在渠道上, 下一条送达的通知附一行汇总。Notifier 的返回值多了 `rateLimited`。
+- 面板内通知中心: 未读 = 已读游标之后的 warn/error 事件 (去掉 notify.* 与逐步的 deploy.step); 游标存 `data/notify.json`, 只进不退。启动时从最近 7 天的事件文件装回最多 200 条, 之后订阅 EventStore。
+- webhook 的 url 与 header 值 GET 时一律掩码; PUT 省略 url 或写 `***` 表示沿用。`notify.json` 以 0600 落盘。
+- 记账只有一处: NotifyHub 为每个渠道的每个结果写一条事件, Watchdog.notify 只是 `hub.dispatch`。
+- 资源告警仍然只进事件流 (见 2026-10-27-resource-monitor.md 的否决); 提醒 (reminders) 仍直调 Notifier, 它们是用户亲手配置的、需要按钮与声音的通知, 不走路由。
+
 ## Consequences
 
+- 新的落盘文件: `data/notify.json`; 全是版本化的小文件, 读坏时回默认, 不影响启动。
 - 崩溃 (非正常退出) 时资源曲线最多丢 5 分钟, 正常停止不丢。
 - 超过保留期的事件与轮转日志会被删除, 这是有意的用户数据删除, 阈值可用环境变量放宽。
 - `env` 会原样出现在 `GET /api/services`; 真正的秘密仍应走凭据 (credentials.ts) 或服务自己的配置文件。
@@ -58,6 +70,9 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 ## Alternatives considered
 
 - **什么都不做**: 零改动, 但实测的写盘量, 长跑服务无限增长的日志, 离开桌面就收不到的通知, 看不见的开机结果都留着。各项都是增量与可选字段, 旧接口不变, 回退只需撤掉新文件。
+- **通知做成每种服务一个内置渠道 (ntfy, Telegram, Gotify 各写一份)**: 体验更好填, 但三份代码三份维护; 通用 webhook + JSON 模板覆盖它们, 文档里给出模板。
+- **浏览器 Notification 当主通道**: 已被否决 (标签页关了就没了), 面板内通知中心只做"补看"。
+- **资源告警也走路由发桌面 / webhook**: 2026-10-27 已否决 (训练用户无视通知), 保持只进事件流, 现在它们出现在通知中心的未读里。
 - **preStart 失败时也照常启动**: 少一个失败面, 但旧产物配新代码是最难查的状态; 不启动并把日志尾巴返回更诚实。
 - **重新部署先停再构建**: 实现更直, 但构建失败会让服务在没有新版本时也挂掉; 先构建只多占一次磁盘与 CPU。
 - **重新部署失败自动回滚到上一个 commit**: 需要记录与恢复工作区状态, 对有未提交改动的工作区有破坏性, 这次不做; 失败时旧实例还在, 用户自己决定。
