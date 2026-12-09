@@ -1,335 +1,211 @@
-# HX-Webx · 本地服务发现与注册中心
+<p align="center">
+  <img src="docs/assets/readme/banner.svg" width="100%" alt="HX-Webx: 单机本地服务部署监控平台">
+</p>
 
-> 把散落在你机器上的本地服务统一管起来：**AI / 脚本 / 你自己**都可以把服务端口注册进来，
-> 浏览器里一眼看到谁在线、一键**启动 / 停止**、打开/代理访问、看日志、
-> 一键**终止**甚至**强制杀死**。再也不用记「那个服务跑在哪个端口」了。
->
-> 更进一步：把「一个项目的前端 + 后端」编成**服务组**，一键**整组启动 / 关闭**（按顺序起、
-> 反序停），并让它们在**开机后自动跟着面板一起起来**。
+<p align="center">
+  <a href="https://github.com/HengXin666/HX-webx/actions/workflows/gates.yml"><img src="https://github.com/HengXin666/HX-webx/actions/workflows/gates.yml/badge.svg" alt="gates"></a>
+  <img src="https://img.shields.io/badge/Node-%E2%89%A520-3fb950?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node >= 20">
+  <img src="https://img.shields.io/badge/React-19-58c4ff?style=flat-square&logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7">
+  <img src="https://img.shields.io/badge/UI-HX--UI-ff88ff?style=flat-square" alt="HX-UI">
+  <img src="https://img.shields.io/badge/Docker-Compose-bc8cff?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
+</p>
+
+<p align="center">
+  <b>一台机器上跑着的本地服务, 在一个低占用的面板里部署, 盯住, 开机拉起</b><br>
+  <sub>AI 和脚本能自助注册端口, 你在浏览器里一眼看清谁在线, 谁挂了, 谁吃内存</sub>
+</p>
+
+<p align="center">
+  <a href="#定位">定位</a> ·
+  <a href="#功能">功能</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#开机自启动">开机自启动</a> ·
+  <a href="#资源占用">资源占用</a> ·
+  <a href="#配置">配置</a> ·
+  <a href="#ai-与脚本接入">AI 接入</a> ·
+  <a href="#架构">架构</a>
+</p>
 
 ---
 
-## 它解决什么问题
+## 定位
 
-| 场景 | 以前 | 有了 HX-Webx |
-| --- | --- | --- |
-| AI 帮你起了个服务 | 不知道起了没、在哪个端口 | AI 注册后你直接在面板看到，还能复制代理地址 |
-| 端口冲突 | 起服务报 EADDRINUSE，慢慢排查 | 先查 `GET /api/ports/:port`，占用方一目了然 |
-| 服务太多记不住 | 到处翻终端/日志找端口 | 注册中心统一发现，带在线状态 |
-| 想停掉一个服务 | 手动找 PID 去 kill | 面板一键「停止」（面板启的）/「终止」/「杀死」 |
-| 改完代码要重启服务 | 切回终端、翻历史命令 | 注册项带 `startCommand` 就能在卡片上点「启动」 |
-| 前端后端要一起起、一起停 | 逐个点两次按钮，还要自己记住谁先谁后 | **服务组**：一键整组启动（按序）/ 关闭（反序） |
-| 重启机器后一堆服务都没了 | 挨个 cd 到项目目录手工起 | **服务组自启动**：面板起来后自动把该起的按组拉起来 |
-| 服务跑起来报错看不到 | 日志散在各自的终端里 | 面板「日志」直接看 stdout/stderr 尾部 |
-| 服务端口是临时随机分配的 | 无从得知 | 服务端 `0.0.0.0:0` 拿到端口后注册到中心即可 |
+HX-Webx 是**单机本地服务部署监控平台**, 管的是 "这台机器上那一堆自己起的服务": 开发中的前后端, 小工具, 代理, 爬虫, AI 帮你起的临时服务
 
-## 核心能力
+它不是集群编排, 也不替代 systemd; 它回答三个问题:
 
-- **注册中心**：`POST /api/services` 注册/更新服务（名称、主机、端口、协议、路径、健康检查路径、TTL 等）
-- **项目路径与启动命令**（2026-09-13 新增）：注册时可选带 `workdir`（项目根绝对路径）与
-  `startCommand`（在 workdir 下执行的启动命令）。卡片上会显示这两项，并提供
-  **「VSCode」一键打开目录**、「复制路径」、「复制启动命令」、「复制完整命令」（`cd <dir> && <cmd>`）。
-  这样面板既是"服务发现"，也是"我该去哪里改、怎么重新起来"的答案。
-- **面板启动 / 停止 / 日志**（2026-09-14 新增）：配了 `startCommand` + `workdir` 的服务，
-  卡片上直接 **「启动」**，不用切终端；运行中显示 PID 与已运行时长，**「停止」**优雅终止
-  （整进程组，绝不留下孤儿），**「日志」**看 stdout/stderr 尾部（自动刷新）。
-  - 启动是"真启动"：进程必须在 8 秒内把端口探通才算成功；
-    命令自己退出、端口被占、没配命令，都会明确报错并把日志尾巴带回来。
-  - **停止只作用于面板自己启动的进程组**。你在终端手工起的服务，面板不会去碰 ——
-    要按端口清理请用「终止 / 杀死」。
-  - 前端代理、健康检查、kill 全部照旧，注册项格式向后兼容（老条目只是没有托管运行态）。
-- **五个 Tab · 各回答一个问题**（2026-09-15 新增；2026-10-04 加总览与运维）：
-  **总览**（整体总况 + 待办清单 —— **默认页**）· **分组视图**（一个项目的前端后端放一起，整组一键启停）·
-  **全部服务**（平铺管单个进程：代理访问 / 日志 / 终止）· **自启动**（配置哪些服务组开机自启）·
-  **运维**（事件流 / 崩溃看护 / 桌面通知通道）。Tab 上带计数徽章，「有几件事」不用点进去就能看见。
-- **总览 · 打开面板第一眼就知道该动什么**（2026-10-04 新增）：
-  - **一句话结论**（「9 个服务需要处理」/「一切正常」）+ **互斥且穷尽的健康分层**
-    （运行中 / 正在自愈 / 已退出 / 已停止 / 未托管，五个数相加 = 注册总数）。
-  - **待办清单只列"看护救不了"的事**：看护已停用、熔断冷却中、看护永远不会追认的旧记录、
-    看护关着却已退出、手起且离线的服务、端口冲突、执行通道不可用……
-    **用户主动停掉的服务、以及看护正在自愈的服务都不列** —— 本机常年只有 5~6 个服务在线，
-    把"离线"一股脑列出来会让清单永远有十条，然后被整份无视。
-  - **同类问题合并成一条**（8 个服务同一原因 = 1 行，名字并排在详情里）——
-    实测第一版逐条列出来就是 8 行一模一样的文案，清单共 15 条，扫一眼就知道"大部分是废话"。
-  - 每行都能**点进去处理**（切 Tab 并定位到该服务/该组），不做"点了没反应"的行。
-  - 「配了启动命令但从未被面板启动过」是**机会**不是**问题**，单独提示在清单外。
-- **运维三件套 · 事件日志 / 桌面通知 / 崩溃自愈**（2026-10-04 新增）：面板不只是"看得见服务"，
-  而是**在没人看着的时候也能管事**。
-  - **崩溃自愈看护**：服务异常退出后**自动重启**。判据写死在服务端（不是可配项）：
-    巡检每 5s（纯本地 PID 判定，不做 HTTP 探活，几十个服务也不顶穿周期）·
-    **60s 窗口内连崩 3 次则熔断**，暂停自动重启 30s（冷却后允许一次**干净**重试）·
-    60s 内接连熔断 2 次则**自动停用看护并落盘警告**，等人工介入。
-  - **边界没有放宽**：只接管**面板启动过**的服务（手起的永不接管，与「停止只停自己拉起的」同一条边界）·
-    用户点过「停止」的服务**永不回拉**（`stopRequested` 直接放行）· 手动「启动」会**清零崩溃计数**
-    （按了启动就是在说"再试一次"，留着旧账会让第一次崩溃就熔断）· 守护化的服务不进看护（没有可查的 PID）。
-  - **桌面通知**：崩溃 / 熔断 / 自动停用时**直接弹系统通知**（走宿主桌面会话的 DBus，
-    不是浏览器 `Notification` —— 服务半夜崩掉时没人开着面板，浏览器通知发不出去）。
-    通道不可用时面板顶部挂红条并给出原因，**且不影响自愈**：失败原因如实写进事件流。
-  - **事件日志**：编排层动作（启动 / 停止 / 崩溃重启 / 熔断 / 停用 / 通知结果 / 自启编排）
-    逐条落盘 `data/ops/events-YYYY-MM-DD.jsonl`，每条都带服务端时间戳。
-    与 `data/logs/<name>.log` **刻意分开且互不复制**：日志是服务的 stdout（常常没有时间戳），
-    事件流回答的是「它是什么时候没的」。面板可按级别 / 服务 / **按天**翻历史。
-  - 接口见 `docs/AI-INTEGRATION.md` §2.12；开关是 `HX_WEBX_WATCHDOG=false`（整个实例关闭看护）。
-- **服务组 · 一键整组启停**（2026-09-15 新增）：把一个项目的多个服务编成一组
-  （典型：前端 dev server + 后端 API），在组卡片上 **「▶ 一键启动」/「■ 一键关闭」**。
-  - **启动按组内顺序串行**，每个成员都等端口就绪再起下一个 —— 顺序正是组存在的理由，
-    所以并发会把组降级成一个批量按钮（见决策记录）。
-  - **停止按启动顺序反序**（先停前端，再停后端）。失败与跳过都不中断后续成员：
-    一组里挂掉一个时，你要看的是「其余几个起来了、哪一个为什么没起来」，而不是整组卡住。
-  - **不分是否面板托管**：成员是你在终端起的，组停止会如实记成「跳过」而不是失败 ——
-    「只停自己拉起的进程」这条边界没有因为组而放宽。
-  - 组不记录运行态：**「这组跑没跑」永远是从成员的实时状态聚合出来的**，不可能失配。
-    老注册表格式不受影响，不建组时面板行为与之前完全一致。
-- **服务组自启动 · 开机自动拉起**（2026-09-15 新增）：在组编辑里勾上「开机自启」，
-  面板（容器）被系统拉起之后，会按顺序把这一组服务一并带起来。默认 **关闭**。
-  - 开机链路的**两层**必须分清（面板的「自启」按钮里也是这么显示的）：
-    ① **HX-Webx 自己**由 Docker 负责 —— compose 的 `restart: unless-stopped` +
-    宿主 Docker 服务开机自启；② **服务组**由服务端负责 —— 起来之后读 `data/groups.json` 编排。
-    ①不需要本项目写代码，但缺了它 ② 永远不会发生（`GET /api/info` 会如实报 `autostartMode`）。
-  - **不抢开机**：Docker 通常比宿主自己的 systemd/桌面自启先就绪，所以 boot 触发有 12 秒宽限期，
-    等不到就延后重试，避免跟用户自己的开机流程抢端口。
-  - **不覆盖手起的服务**：端口上已经有进程的成员记成「跳过」，自启只负责「没人跑的」。
-  - **默认不把 HX-Webx 自己当成可自启的服务**（它是容器，由 restart policy 管），
-    要改设 `HX_WEBX_AUTOSTART_SELF=1`。整体开关是 `HX_WEBX_AUTOSTART=false`。
-  - **配置在「自启动」Tab 里**：每个服务组一行 + 一个开关，打开即时生效并落盘；
-    同屏还能看到实现方式、会自启的组、以及**上一次编排每一条结果**，
-    并点「现在跑一轮编排」验证配置，不必重启容器。
-- **回环地址双栈探测**（2026-09-14 新增）：`localhost` / `127.0.0.1` / `::1` 三种写法等价，
-  探测与代理会自动选通的那一栈（Vite 默认只监听 `[::1]`，写 `127.0.0.1` 也能正常识别）。
-- **服务图标**（2026-09-14 新增）：卡片上显示每个服务自己的图标，**自动发现**
-  （PWA manifest → `<link rel="icon">` → `/favicon.ico` → `og:image`），
-  不需要注册方填任何东西；注册项带 `icon` 字段可覆盖。找不到就回退成「注册名首字母」的占位，
-  不会出现破图。接口：`GET /api/services/:name/icon`。
-- **服务发现**：`GET /api/services` 列出全部服务 + 实时在线状态（每 3 秒轮询健康检查）
-- **前端代理**：`/proxy/<name>/...` 直接反向代理到目标服务，无需记住端口
-- **端口查询**：`GET /api/ports/:port` 查询某端口被哪些注册服务/系统进程占用（AI 注册前避让）
-- **编辑注册项**：`PUT /api/services/:name`（或面板卡片上的「编辑」）——
-  改端口 / 启动命令 / 描述 / 健康路径等，**只改声明，不动进程**。
-  注册名不可改（它是主键，也是日志文件名与服务组的引用键）。
-- **终止 / 杀死**：`POST /api/services/:name/kill`
-  - `SIGTERM`：优雅终止，进程收到信号自行收尾
-  - `SIGKILL`：强制杀死进程
-  - **两种信号都保留注册项**（卡片继续显示为「已停止」，可直接再点「启动」）。
-    要从列表里去掉请用 `DELETE /api/services/:name` —— "杀进程"与"移除注册"是两个动作
-    （2026-10-11 修正：此前 SIGKILL 会顺手摘掉注册项，用户点「杀死」看到元素消失，
-    与"杀进程"的直觉不符）。
-- **TTL 自动下线**：临时服务可带存活期限，到期自动从列表消失
-- **数据持久化**：注册信息落盘 `data/registry.json`；面板托管运行态（含看护状态）落盘
-  `data/runtime.json`；面板启动的服务日志落盘 `data/logs/<name>.log`（5MB 轮转）；
-  运维事件落盘 `data/ops/events-<日期>.jsonl`（按天切分，追加写）
+- **部署**: 这个服务在哪个目录, 用什么命令起, 一键起停, 改完一键重新部署
+- **监控**: 谁在线, 谁崩了自动拉起, 各自吃多少内存, CPU 和流量, 出事有通知
+- **自启动**: 机器重启后, 该起的服务按顺序自己起来, 并留一份这次开机的报告
+
+前提是面板本身足够轻: 常驻在后台的东西不能比它管的服务还重
+
+## 功能
+
+已可用的功能不带标记; 标 🚧 的是 [#2](https://github.com/HengXin666/HX-webx/issues/2) 与 [#3](https://github.com/HengXin666/HX-webx/issues/3) 正在做的这一版
+
+### 部署
+
+- **注册中心**: `POST /api/services` 注册名称, 主机, 端口, 健康检查路径, TTL 等; 端口查询 `GET /api/ports/:port` 让 AI 起服务前先避让
+- **面板起停**: 注册项带 `workdir` + `startCommand` 就能在面板上启动, 停止, 看日志; 以端口探通为就绪判据; 停止只作用于面板自己拉起的进程组, 你手起的服务它不碰
+- **终止与杀死**: 按端口反查进程, `SIGTERM` 或 `SIGKILL`; 杀进程不删注册项, 卡片留着, 可以直接再启动
+- **可编辑**: 改端口, 命令, 描述只改声明, 不动进程
+- 🚧 **部署字段**: 注册项可选 `env`, `preStart`, 停止与就绪超时
+- 🚧 **一键重新部署**: 可选 `git pull`, 跑 `preStart`, 再重启, 整个过程记入事件流
+
+### 监控
+
+- **在线状态**: 批量健康检查; `localhost`, `127.0.0.1`, `::1` 双栈自动探测 (Vite 只听 `[::1]` 也能识别)
+- **崩溃看护**: 面板托管的服务异常退出后自动重启; 60 秒内连崩 3 次熔断冷却, 反复熔断自动停用并告警; 标为基建的服务永不放弃
+- **资源监控**: 直读 `/proc` 采整棵进程树的常驻内存与 CPU, `ss` 按 socket 统计上下行流量, 超阈值写告警事件
+- **事件流**: 启动, 停止, 崩溃, 熔断, 通知结果逐条落盘, 按天, 级别, 服务回看
+- **服务图标**: 自动发现每个服务自己的 favicon, 找不到用首字母占位
+
+### 通知与提醒
+
+- **桌面通知**: 崩溃, 熔断, 停用时走宿主桌面会话直接弹系统通知, 不依赖浏览器开着
+- **定时提醒**: 比如每 40 分钟提醒喝水; 必须手动关闭, 音效, 内容, 图标都可配
+- 🚧 **通知渠道与路由**: 桌面 + 通用 webhook, 按规则路由, 免打扰时段, 被限流的消息汇总成一条
+- 🚧 **通知中心**: 面板内未读数与已读游标, 一键测试发送
+
+### 服务组与自启动
+
+- **服务组**: 把一个项目的前端 + 后端编成一组, 一键按序启动 (逐个等端口就绪), 反序停止
+- **服务组自启动**: 面板起来后按组拉起标了自启的服务; 已有人在跑的端口记为跳过, 不抢开机
+- 🚧 **单个服务自启动**: 不建组也能单独开机自启
+- 🚧 **自启计划**: 顺序, 延时, 等就绪; 每次开机生成一份自启报告; 面板直接显示宿主层状态 (Docker 是否 enabled, restart policy)
+
+### 认证与反向代理
+
+- **本地统一认证**: 面板自己有登录, 脚本用 `Authorization: Bearer <agentToken>`; 能访问端口不再等于能在宿主上执行命令
+- **凭据代填**: 下游服务各有各的认证 (Bearer, Basic, 表单 Cookie), 由反代侧代填, 在面板登录一次即可
+- **反向代理**: `/proxy/<name>/...` 直达注册服务, 支持 WebSocket
+
+### 面板
+
+- 每个视图都有自己的 URL, 深链接, 硬刷新, 前进后退都能用
+- 前端只用 [HX-UI](https://github.com/HengXin666/HX-UI) 组件
+- 🚧 **侧栏信息架构**: 侧栏 + 顶栏外壳, 视图, 弹窗, 选中服务, 筛选全部进 URL
+- 🚧 **服务详情页**: `/services/:name/{overview|logs|config|resources|events}`
+- 🚧 **省资源的数据层**: 聚合快照接口 `GET /api/snapshot` 带 ETag/304; 标签页隐藏时暂停轮询, 请求去重
 
 ## 快速开始
 
-```bash
-# 0. 依赖：Node.js >= 20
-
-# 1. 安装依赖
-npm run setup
-
-# 2. 构建前端
-npm run build
-
-# 3. 启动（默认 http://localhost:3000，自动打开浏览器）
-npm start
-```
-
-或开发模式（前端热更新）：
+HX-Webx 要管宿主上的进程, 所以容器必须用宿主网络和宿主 PID 命名空间运行 (`network_mode: host`, `pid: host`, `privileged`), compose 里已经写好
 
 ```bash
-npm run dev:server   # 终端 1：服务端 http://localhost:3000
-npm run dev:web      # 终端 2：前端 http://localhost:5173（自动代理 API）
+git clone https://github.com/HengXin666/HX-webx.git && cd HX-webx
+docker compose up -d --build
 ```
 
-### 环境变量（server/.env.example）
+- 打开 <http://localhost:36000>
+- 首次启动会生成管理员口令, 打印在 `docker logs hx-webx` 里, 同时写进数据卷的 `INITIAL-PASSWORD.txt` (读完删掉)
+- 脚本用的 agent token 写到宿主 `~/.hxwebx/agent-token`
+- 前端依赖 HX-UI 的本地副本: 构建前把 `docker-compose.yml` 里 `additional_contexts.hxui` 指向你的 HX-UI 目录
 
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `PORT` | `3000` | 服务端监听端口 |
-| `OPEN_BROWSER` | `true` | 启动时自动打开浏览器 |
-| `KILL_ENABLED` | `true` | 设为 `false` 可禁用 kill 接口 |
-| `HX_WEBX_DATA_DIR` | `<项目根>/data` | 数据目录（注册表 + 运行态 + 日志） |
-| `HX_WEBX_HOST_UID` | `1000` | 面板启动时降权到的**宿主用户 uid**（容器形态必配） |
-| `HX_WEBX_HOST_GID` | `1000` | 同上，宿主 gid |
-| `HX_WEBX_HOST_HOME` | `/home/hx` | 注入给子进程的 `HOME`（见下方说明） |
-| `HX_WEBX_HOST_PID` | `1` | 宿主 PID 命名空间的 init 进程 PID（`pid: host` 下恒为 1） |
-| `HX_WEBX_AUTOSTART` | `true` | 服务端启动后是否把标了自启的服务组一并拉起；`false` 完全关掉编排 |
-| `HX_WEBX_AUTOSTART_SELF` | `0` | 是否允许把 HX-Webx 自己当成可自启的服务（默认否，见上文） |
-| `HX_WEBX_SELF_SERVICE` | 空 | 显式指定「哪个注册名是面板自己」（workdir 判据不适用时用） |
+不用 Docker 也能直接跑 (Node >= 20), 默认端口 3000:
 
-## Docker 部署
-
-> **关键：必须用 host 网络 + 宿主 PID 命名空间运行。** HX-Webx 的核心是管理宿主机上的
-> 本地服务——发现端口、前端代理、启动/停止、终止/杀死 AI 起的进程。缺一不可：
-
-- `network_mode: host` —— 共享宿主网络栈，才能探测宿主端口占用、代理直达宿主服务
-- `pid: host` + `privileged` —— 容器内的 `kill`/`lsof` 才能作用到宿主进程，
-  也是「面板启动」能 `nsenter -t 1` 进宿主命名空间的前提
-
-### 面板「启动」是怎么落到宿主上的
-
-容器里既没有 `uv`，也没有你的宿主用户和项目路径，所以启动**不是**在容器里 fork，
-而是：
-
-```
-容器 → nsenter -t 1 -m -p -i -u -n → 宿主命名空间 → setpriv 降权到 hx → bash -lc "cd <workdir> && <startCommand>"
+```bash
+npm run setup && npm run build && npm start
 ```
 
-因此容器镜像需要 `nsenter`（Dockerfile 里已装 util-linux），宿主上需要 `setpriv`
-（util-linux，绝大多数发行版自带）。两者缺一会让启动整体不可用，此时
-`GET /api/info` 的 `execMode` 会显示 `unavailable` 并说明原因 —— 不会静默失败。
+开发模式: `npm run dev:server` + `npm run dev:web` (Vite 把 `/api` 与 `/proxy` 代理到 3000)
 
-**`HOME` 为什么要单独配**：`setpriv` 只换 uid/gid，不会改 `HOME`；
-不显式注入的话，子进程仍会去写容器的 `/root/.cache`，于是 `uv` / `npm` 全部因权限失败。
+## 开机自启动
 
-**注意**：面板启动的进程与容器同属一个 cgroup，`docker restart` 会把它们一起带走。
-**这正是「服务组自启动」存在的原因之一**：重启机器/容器后，标了自启的组会被重新拉起，
-所以你不需要把每一个服务都交给 systemd；但这也意味着**自启的服务活不过 `docker restart` 之外的
-编排动作**，真正要长期独立存活的服务仍然应该自托管。
-
-### 开机自启是怎么串起来的
+开机链路有两层, 缺一层就不会发生:
 
 ```
 机器开机
-   └─ systemd 拉起 docker（要求 docker 服务本身 enabled）
-        └─ 容器 hx-webx 因 restart: unless-stopped 自动启动
-             └─ 服务端监听 36000 后，后台跑一轮服务组编排（不挡面板可用）
-                  └─ 按 groups.json 里 autostart=true 的组，逐个等端口就绪地拉起成员
+ └─ systemd 拉起 Docker              (docker 服务需要 enabled)
+     └─ 容器 hx-webx 自动启动         (restart: unless-stopped)
+         └─ 面板就绪后后台编排        (不挡面板可用, 开机有宽限期)
+             └─ 按顺序拉起标了自启的服务, 逐个等端口就绪
 ```
 
-排查顺序（从下往上，哪一步断了就在哪一步修）：
+从下往上排查:
 
 ```bash
-systemctl is-enabled docker            # ① 应为 enabled（否则开机不启 Docker，后面全免谈）
-docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hx-webx   # ② 应为 unless-stopped
-curl -s localhost:36000/api/info | grep autostartMode            # ③ 应为 container-restart-policy
-curl -s localhost:36000/api/autostart                            # ④ 看 mode / enabled / 上次编排结果
+systemctl is-enabled docker                                       # 应为 enabled
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hx-webx    # 应为 unless-stopped
+curl -s localhost:36000/api/autostart -H "Authorization: Bearer $(cat ~/.hxwebx/agent-token)"
 ```
 
-面板右上角的 **「自启」** 按钮把 ③④ 两件事直接摆在页面上，还带一个「现在跑一轮编排」
-按钮 —— 不必重启容器就能验证配置对不对。
+面板的自启动视图里能看到实现方式, 会自启的服务, 上一次编排的逐条结果, 还能 "现在跑一轮" 验证配置, 不用重启容器
+
+注意: 面板拉起的进程与容器同属一个 cgroup, `docker restart` 会一起带走它们, 重启后由自启编排重新拉起; 需要完全独立存活的服务仍应交给 systemd
+
+## 资源占用
+
+面板自身 (node 进程) 实测:
+
+| 指标 | 数值 |
+|---|---|
+| 常驻内存 (RSS) | 约 121 MB |
+| 空闲 CPU | 约 0.3% |
+| 流量采样 `ss -tinp` 单次 | 约 17 ms |
+
+降占用的做法:
+
+- 看护巡检只做本地 PID 判定, 不发 HTTP; 停止态的服务不再探活
+- 资源采样只采面板托管且在跑的服务, 最近一小时存成环形缓冲
+- 🚧 聚合快照接口 + ETag/304, 标签页隐藏时暂停轮询, 资源历史降低写盘频率, 日志与事件按保留期清理, 轮询请求不进访问日志
+
+可以用 `HX_WEBX_RESOURCES=false`, `HX_WEBX_WATCHDOG=false` 关掉不需要的部分
+
+## 配置
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` | `3000` (compose 里 `36000`) | 监听端口 |
+| `OPEN_BROWSER` | `true` | 启动时打开浏览器, 容器里设 `false` |
+| `KILL_ENABLED` | `true` | `false` 禁用终止 / 杀死接口 |
+| `HX_WEBX_DATA_DIR` | `<项目根>/data` | 注册表, 运行态, 日志, 事件的目录 |
+| `HX_WEBX_HOST_UID` / `HX_WEBX_HOST_GID` | `1000` | 面板启动服务时降权到的宿主用户 |
+| `HX_WEBX_HOST_HOME` | 宿主用户的家目录 | 注入给子进程的 `HOME`, `setpriv` 不会自动改它 |
+| `HX_WEBX_HOST_PID` | `1` | 宿主 init 的 PID, `pid: host` 下恒为 1 |
+| `HX_WEBX_AUTH` | `on` | `off` 关闭门禁, 只用于排障, 启动时会显著告警 |
+| `HX_WEBX_AUTH_USER` | `admin` | 管理员用户名 |
+| `HX_WEBX_AUTH_PASSWORD` | 随机生成 | 显式指定管理员口令 |
+| `HX_WEBX_HOST_TOKEN_PATH` | `~/.hxwebx/agent-token` (宿主) | agent token 写到哪里 |
+| `HX_WEBX_AUTOSTART` | `true` | `false` 完全关掉自启编排 |
+| `HX_WEBX_AUTOSTART_SELF` | `0` | 是否允许把面板自己当成可自启的服务 |
+| `HX_WEBX_SELF_SERVICE` | 空 | 显式指定哪个注册名是面板自己 |
+| `HX_WEBX_WATCHDOG` | `true` | `false` 关闭崩溃看护 |
+| `HX_WEBX_RESOURCES` | `true` | `false` 关闭资源监控 |
+
+## AI 与脚本接入
+
+**→ [docs/AI-INTEGRATION.md](docs/AI-INTEGRATION.md)**: 接口速查, 注册流程, 端口避让, 起停与杀死语义, 服务组, 可直接复制的 `curl`
+
+最短的接入流程:
 
 ```bash
-# 构建并后台启动（已提供 docker-compose.yml 与 Dockerfile）
-docker compose up -d --build
-
-# 查看
-docker compose ps
-docker logs -f hx-webx
-
-# 停止 / 卸载
-docker compose down            # 保留数据卷
-docker compose down -v         # 连数据卷一起删（注册表将被清空）
+TOKEN=$(cat ~/.hxwebx/agent-token)
+curl -s localhost:36000/api/ports/8080 -H "Authorization: Bearer $TOKEN"     # 先查端口
+curl -s -X POST localhost:36000/api/services -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"my-api","port":8080,"workdir":"/path/to/proj","startCommand":"npm start"}'
 ```
 
-- 容器启动后访问 **http://localhost:36000**（host 网络直通，compose 注入 PORT=36000 避开宿主 3000）
-- 注册表持久化在 `hx-webx_hx-webx-data` 卷（`HX_WEBX_DATA_DIR=/data`）；容器重建不丢
-- 已实测：**容器内 API 可发现、代理并 SIGKILL 杀掉宿主上的服务进程**
-
-## 给 AI 的接入文档
-
-**→ [docs/AI-INTEGRATION.md](docs/AI-INTEGRATION.md)**
-
-包含完整的 API 速查、注册流程、端口避让策略、终止/杀死语义、以及可直接使用的
-`curl` 示例。请 AI 在接入时先读这份文档。
-
-## 项目结构
+## 架构
 
 ```
-HX-webx/
-├── server/                 # Node + Express + TypeScript 服务端
-│   └── src/
-│       ├── index.ts        # 入口：静态前端 + API + 代理 + 启动后自启编排
-│       ├── registry.ts     # 注册中心【声明】（data/registry.json）
-│       ├── groups.ts       # 服务组【编排声明】（data/groups.json，不持有运行态）
-│       ├── autostart.ts    # 服务组自启动编排（data/autostart.json 记上次结果）
-│       ├── favicon.ts      # 服务图标自动发现 + 缓存（派生数据）
-│       ├── runtime.ts      # 运行态【派生】（data/runtime.json，重启对账）
-│       ├── launcher.ts     # 宿主执行适配器（nsenter 降权 / 进程组终止 / 日志）
-│       ├── serviceControl.ts # 单个服务的启动 / 停止 / 日志
-│       ├── groupControl.ts # 服务组的批量启停（只调 serviceControl 的公开方法）
-│       ├── health.ts       # 健康检查监控（在线状态）
-│       ├── events.ts       # 运维事件流（data/ops/events-<日期>.jsonl）
-│       ├── notify.ts       # 桌面通知通道（宿主会话探测 + 去重限流）
-│       ├── supervisor.ts   # 看护判定：崩溃窗口 / 熔断 / 退避 / 自动停用
-│       ├── watchdog.ts     # 看护循环与埋点（判定与动作在这里汇合）
-│       ├── resources.ts    # 资源采样：/proc 直读内存与 CPU，环形历史 + 阈值告警
-│       ├── traffic.ts      # 网络流量：ss -tin 按 socket 取收发字节，按进程树聚合
-│       ├── processUtils.ts # 端口查进程 / kill / 健康检查 / 开浏览器
-│       └── routes/
-│           ├── api.ts      # /api 注册发现与生命周期接口
-│           ├── groups.ts   # /api/groups 与 /api/autostart
-│           ├── ops.ts      # /api/ops 事件流 / 看护 / 通知体检
-│           ├── resources.ts # /api/ops/resources 当前值 / 曲线 / 手动采样 / 清空
-│           └── proxy.ts    # /proxy 前端代理
-├── web/                    # React + TypeScript + Vite 前端面板
-│   └── src/
-│       ├── App.tsx         # 主面板（布局 + 状态归属；动作全在 hooks 里）
-│       ├── aiPrompt.ts     # 复制给 AI 的接入提示词（会随能力增长的契约文本）
-│       ├── attention.ts    # 「需要处理」的**唯一**判据（总览清单 + Tab 徽章共用）
-│       ├── components/     # 服务卡片 / 注册弹窗 / 端口查询 / 日志弹窗
-│       │                   # + 服务组卡片 / 组编辑弹窗 / 自启动面板
-│       │                   # + 总览页 / 运维面板 / 资源监控页 / 全部服务 Tab
-│       ├── hooks/          # useServices / useServiceActions / useToast
-│       └── index.css       # 入口（HX-UI 样式 + 图标登记）
-├── docs/AI-INTEGRATION.md  # AI 接入文档
-├── .agents/notes/          # 决策记录（改非平凡代码要同步更新）
-└── data/                   # 运行数据（registry.json / runtime.json / logs/，gitignore）
+浏览器 ──> 面板 (React + HX-UI) ──> /api ─┐
+AI / 脚本 ──────── Bearer token ──> /api ─┤
+                                          ├─ 注册表 / 服务组 / 运行态   data/*.json
+                                          ├─ 起停: nsenter 进宿主命名空间 + setpriv 降权
+                                          ├─ 看护 / 健康检查 / 资源与流量采样
+                                          ├─ 事件流 + 通知 (桌面, 提醒)
+                                          └─ /proxy/<name>/* 反代 + 凭据代填 ──> 本地服务
 ```
 
-## API 一览
+| 路径 | 作用 |
+|---|---|
+| `server/` | Node + Express + TypeScript 服务端 |
+| `web/` | React 19 + Vite + HX-UI 面板 |
+| `docs/AI-INTEGRATION.md` | 给 AI 与脚本的接入手册 |
+| `.agents/notes/` | 决策记录: 每个设计为什么是这个形状, 放弃了什么 |
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/services` | 服务列表（含在线状态） |
-| GET | `/api/services/:name` | 单个服务详情 |
-| POST | `/api/services` | 注册 / 更新服务 |
-| DELETE | `/api/services/:name` | 注销（不杀进程） |
-| POST | `/api/services/:name/start` | **启动**（在 workdir 下执行 startCommand） |
-| POST | `/api/services/:name/stop` | **停止**（只停面板启动的进程组，`signal` 可选 SIGKILL） |
-| GET | `/api/services/:name/logs` | **读日志尾部**（`?tail=200`） |
-| GET | `/api/groups` | **服务组列表**（含每个成员的实时运行态与聚合计数） |
-| POST | `/api/groups` | 新建 / 更新服务组（`members` 顺序即启动顺序；成员必须已注册） |
-| DELETE | `/api/groups/:name` | 删除服务组（只删编排，不动任何进程） |
-| POST | `/api/groups/:name/start` | **一键启动整组**（按成员顺序串行，逐个等端口就绪） |
-| POST | `/api/groups/:name/stop` | **一键关闭整组**（按启动顺序反序，只停面板托管的进程组） |
-| GET | `/api/autostart` | **自启动状态**（实现方式 / 开关 / 会自启的组 / 上次编排逐条结果） |
-| POST | `/api/autostart/run` | 手动跑一轮自启编排（验证配置用，不改配置） |
-| GET | `/api/ops/events` | **运维事件流**（`?limit&level&service&day`；给了 `day` 就从磁盘读那一天） |
-| GET | `/api/ops/watchdog` | **看护总览**（逐服务状态 + 汇总 + 通知通道体检） |
-| POST | `/api/ops/watchdog/:name` | 开关某个服务的崩溃看护（`{enabled}`） |
-| POST | `/api/ops/watchdog/tick` | 立即巡检一轮（不等下一个 5s 周期） |
-| POST | `/api/ops/notify/test` | 发一条测试通知（真实 DBus 调用，结果落事件流） |
-| GET | `/api/ops/resources` | **资源监控总览**（当前值 + 系统曲线 + 逐服务表含上下行流量 + 告警；`?limit` 控制曲线点数） |
-| GET | `/api/ops/resources/:name` | 单个服务的资源曲线与峰值 |
-| POST | `/api/ops/resources/tick` | 立即采一轮（不等下一个采样周期） |
-| POST | `/api/ops/resources/reset` | 清空历史样本与告警（不动注册表与运行态） |
-| GET | `/api/services/:name/icon` | **服务图标**（自动发现；找不到 404 → 前端用占位） |
-| PUT | `/api/services/:name` | **编辑注册项**（改端口/命令/描述等；不动进程，不能改名） |
-| POST | `/api/services/:name/kill` | 终止 / 杀死进程（按端口反查，任何进程；**保留注册项**） |
-| GET | `/api/ports/:port` | 查询端口占用 |
-| GET | `/api/info` | 服务端信息 |
-| GET/POST/... | `/proxy/:name/*` | 反向代理到注册服务 |
-
-## 设计说明
-
-- **在线状态**：每 3 秒由面板轮询触发批量健康检查（服务端带 3 秒冷却 + 并发合并），
-  失败连续计数，卡片变灰、黄点警示。
-- **代理**：基于 `http-proxy-middleware`，支持 WebSocket 透传；代理失败会反馈给健康监控。
-- **杀死语义**：`kill` 先按端口反查 PID（lsof / fuser / netstat 自动适配），
-  `SIGKILL` 成功后**保留注册项**（配置是用户资产，杀掉的是进程不是声明）。
-- **启动 / 停止语义**：启动走 `launcher.ts` 的宿主通道（容器内 `nsenter` + `setpriv` 降权），
-  端口是就绪判据；停止只杀 `runtime.json` 里记的进程组。设计取舍与已否决的替代方案见
-  `.agents/notes/implemented/feature/2026-09-14-panel-launch-services.md`。
-- **资源监控**：每 3 秒直读 `/proc`（容器 `pid: host`，看到的就是宿主进程表）采一次内存与 CPU。
-  采的是**整棵进程树**而不是托管根 PID —— 面板拉起的根是 `nsenter` 包装进程（约 0.6MB），
-  真正的服务在它的子孙里；只读根会把每个服务都报成 0.6MB（实测差三个数量级）。
-  只采面板托管且在跑的服务；最近一小时留成环形历史，常驻内存超 1.5GB 或 CPU 超 90%
-  会写一条 `resource.mem_high` / `resource.cpu_high` 进事件流（同类告警 10 分钟内只写一次）。
-  决策见 `.agents/notes/implemented/feature/2026-10-27-resource-monitor.md`。
-- **网络流量**：每 3 秒跑一次 `ss -tinp`（实测 17ms），按 socket 的 `bytes_sent` /
-  `bytes_received` 取收发量，再按**服务整棵进程树**的 pid 聚合，与上一次求差得速率。
-  只能这样做：`/proc/<pid>/net/dev` 是**网络命名空间级**的，容器里 15 个服务会读到
-  同一份整机数字（实测确认）。仅覆盖 TCP（UDP 在内核里没有按 socket 的字节计数器）。
-  容器需要 `iproute2`，缺了流量列显示"不可用"而不是 0。
-  决策见 `.agents/notes/implemented/feature/2026-10-28-network-traffic-and-render-loop.md`。
-- **安全边界**：默认绑定 `localhost`，仅本机访问；killing 由本机用户权限决定。
+开发命令和协作约定见 [AGENTS.md](AGENTS.md)
