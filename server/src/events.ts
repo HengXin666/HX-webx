@@ -18,7 +18,7 @@
  *
  * 决策与取舍见 .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -153,6 +153,22 @@ export class EventStore {
     return event;
   }
 
+  /** Delete day files older than retentionDays; returns the removed days */
+  prune(retentionDays: number, now = Date.now()): string[] {
+    const cutoff = dayStamp(now - retentionDays * 86_400_000);
+    const removed: string[] = [];
+    for (const day of this.days()) {
+      if (day >= cutoff) continue;
+      try {
+        unlinkSync(join(this.dirPath, `events-${day}.jsonl`));
+        removed.push(day);
+      } catch {
+        /* next sweep retries */
+      }
+    }
+    return removed;
+  }
+
   private persist(event: OpsEvent): void {
     try {
       appendFileSync(this.fileFor(event.at), `${JSON.stringify(event)}\n`, 'utf-8');
@@ -213,7 +229,7 @@ export class EventStore {
     for (const day of this.days()) {
       try {
         const file = join(this.dirPath, `events-${day}.jsonl`);
-        total += readFileSync(file).length;
+        total += statSync(file).size;
       } catch {
         /* 读不到就不计 */
       }

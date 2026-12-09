@@ -31,6 +31,7 @@ import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
 import { SessionBroker } from './broker.js';
 import { ReminderEngine } from './reminders.js';
+import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -136,7 +137,16 @@ const autostart = new Autostart({ groups, registry, groupControl, bootedAt, data
 
 const app = express();
 app.disable('x-powered-by');
-app.use(morgan('dev'));
+// Successful reads are the panel's polling; only writes, errors and proxy traffic are worth a log line
+app.use(
+  morgan('dev', {
+    skip: (req, res) => (req.method === 'GET' || req.method === 'HEAD') && res.statusCode < 400 && !req.originalUrl.startsWith('/proxy'),
+  }),
+);
+// Unauthenticated liveness for the container HEALTHCHECK; says nothing beyond "the event loop answers"
+app.get('/healthz', (_req: Request, res: Response) => {
+  res.json({ ok: true });
+});
 // express.json 必须【只挂在 /api 上】, 不能全局 app.use。
 // 全局挂载会让它在 /proxy 之前读空请求体 —— http-proxy-middleware 拿到的是已耗尽的流,
 // 转发出去变成 000/502, 表现为「面板看得到但点不动」(注册/轮换/改设置全废)。
@@ -207,6 +217,8 @@ if (existsSync(webDist)) {
   });
 }
 
+/** Retention runs on the first sweep and then once a day */
+let lastRetentionAt = 0;
 // 周期任务：清扫过期 TTL 服务 + 后台健康检查 + 托管进程对账
 setInterval(() => {
   const expired = registry.sweepExpired();
@@ -229,6 +241,16 @@ setInterval(() => {
   for (const name of [...dropped, ...expired]) icons.forget(name);
   if (registry.list().length > 0) {
     health.checkMany(registry.list()).catch(() => undefined);
+  }
+  // Running services keep their log fd open, so the cap is enforced here by copy-truncate rather than only at launch
+  for (const [name, run] of runtime.list()) {
+    if (run.state === 'running' && rotateLog(run.logFile, 'copytruncate')) console.log(`[sweep] 日志轮转: ${name}`);
+  }
+  if (Date.now() - lastRetentionAt >= 86_400_000) {
+    lastRetentionAt = Date.now();
+    const days = retentionDays();
+    const gone = [...events.prune(days), ...pruneRotatedLogs(path.join(DATA_DIR, 'logs'), days)];
+    if (gone.length > 0) console.log(`[sweep] 清理超过 ${days} 天的事件与轮转日志: ${gone.join(', ')}`);
   }
 }, 15_000).unref();
 
@@ -282,6 +304,14 @@ function scheduleAutostart(): void {
     console.log(`[autostart] ${result.note ?? ''}`);
   };
   void tick();
+}
+
+// resources.json is written every few minutes, so a clean stop writes it once more before exiting
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    resources.flush();
+    process.exit(0);
+  });
 }
 
 /********** 启动顺序（后面的都依赖前面的，别调换） **********

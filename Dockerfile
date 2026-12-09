@@ -95,4 +95,8 @@ COPY --from=build /app/package.json package.json
 RUN npm --prefix server install --omit=dev --no-audit --no-fund
 
 EXPOSE 3000
+# Liveness of the panel process: busybox wget against the unauthenticated /healthz, once a minute.
+# Docker only marks the container unhealthy; restart: unless-stopped does not act on it.
+HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/healthz" || exit 1
 CMD ["node", "server/dist/index.js"]

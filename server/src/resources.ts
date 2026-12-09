@@ -35,8 +35,8 @@ export const RESOURCE_SAMPLE_MS = 3_000;
 /** 内存里保留多少个样本 (一小时). 面板的图表窗口按它截断 */
 export const RESOURCE_RING_MAX = 1200;
 
-/** 落盘间隔: 每次 tick 都写盘在 3s 频率下是不可接受的写放大 */
-export const RESOURCE_PERSIST_MS = 30_000;
+/** 落盘间隔; the whole ring is rewritten each time, so a crash loses at most this window and a clean exit loses nothing (flush) */
+export const RESOURCE_PERSIST_MS = 5 * 60_000;
 
 /** CPU 占用告警阈值 (单核百分比, 多核可超过 100) */
 export const CPU_ALERT_PERCENT = 90;
@@ -370,6 +370,11 @@ export class ResourceMonitor {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /** Write the ring now; called on SIGTERM and SIGINT */
+  flush(): void {
+    if (this.enabled && this.ring.length > 0) this.persist();
   }
 
   /**
