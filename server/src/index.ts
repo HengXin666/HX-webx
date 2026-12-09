@@ -31,6 +31,15 @@ import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
 import { SessionBroker } from './broker.js';
 import { ReminderEngine } from './reminders.js';
+import { NotifyHub } from './notifyHub.js';
+import { Redeployer } from './deploy.js';
+import { HostAutostartProbe } from './hostAutostart.js';
+import { buildSnapshot } from './snapshot.js';
+import { createSnapshotRouter } from './routes/snapshot.js';
+import { createNotifyRouter } from './routes/notify.js';
+import { createAutostartPlanRouter } from './routes/autostartPlan.js';
+import { createDeployRouter } from './routes/deploy.js';
+import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -92,8 +101,12 @@ const broker = new SessionBroker();
 // 而不是把两者揉进一个文件（那会让"判定 / 动作 / 落盘 / 记账"四层重新混在一起）。
 const events = new EventStore(DATA_DIR);
 const notifier = new Notifier({ host: detectHostContext() });
+// Every routed alert (watchdog, autostart, redeploy) goes through the hub; reminders keep calling notifier directly
+const hub = new NotifyHub({ dataDir: DATA_DIR, notifier, events });
+const dispatch = (alert: Parameters<NotifyHub['dispatch']>[0]) => hub.dispatch(alert);
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
-const watchdog = new Watchdog({ registry, runtime, control, events, notifier });
+const watchdog = new Watchdog({ registry, runtime, control, events, notifier, hub });
+const redeployer = new Redeployer({ control, events, notify: dispatch });
 control.setHooks(watchdog);
 // 组的批量启停是独立模块（见 groupControl.ts 文件头）：它只调 control 的公开方法，
 // 所以"进程语义只有一处"这条保证没有因为拆分而被打破。
@@ -132,11 +145,24 @@ const resources = new ResourceMonitor({
 // 见 autostart.ts 文件头）；这里只做"起来之后顺带拉服务"这一段。
 const bootedAt = Date.now();
 markStartedAt(bootedAt);
-const autostart = new Autostart({ groups, registry, groupControl, bootedAt, dataDir: DATA_DIR, events });
+const autostart = new Autostart({ groups, registry, groupControl, bootedAt, dataDir: DATA_DIR, events, notify: dispatch });
+const hostProbe = new HostAutostartProbe(control.host, {
+  panelAutostart: (process.env.HX_WEBX_AUTOSTART ?? '1') !== 'false',
+  containerName: process.env.HX_WEBX_CONTAINER_NAME ?? 'hx-webx',
+});
 
 const app = express();
 app.disable('x-powered-by');
-app.use(morgan('dev'));
+// Successful reads are the panel's polling; only writes, errors and proxy traffic are worth a log line
+app.use(
+  morgan('dev', {
+    skip: (req, res) => (req.method === 'GET' || req.method === 'HEAD') && res.statusCode < 400 && !req.originalUrl.startsWith('/proxy'),
+  }),
+);
+// Unauthenticated liveness for the container HEALTHCHECK; says nothing beyond "the event loop answers"
+app.get('/healthz', (_req: Request, res: Response) => {
+  res.json({ ok: true });
+});
 // express.json 必须【只挂在 /api 上】, 不能全局 app.use。
 // 全局挂载会让它在 /proxy 之前读空请求体 —— http-proxy-middleware 拿到的是已耗尽的流,
 // 转发出去变成 000/502, 表现为「面板看得到但点不动」(注册/轮换/改设置全废)。
@@ -165,6 +191,20 @@ app.use(
 
 // ---- 服务组 / 自启动 ----
 app.use('/api', createGroupRouter({ groups, registry, health, groupControl, autostart }));
+
+// ---- 聚合快照 / 通知渠道与通知中心 / 自启计划 / 重新部署 ----
+app.use(
+  '/api',
+  createSnapshotRouter(() =>
+    buildSnapshot({
+      registry, health, groups, control, watchdog, hub, autostart,
+      version: '0.4.0', killEnabled: KILL_ENABLED, bootedAt, startedAt: bootedAt,
+    }),
+  ),
+);
+app.use('/api', createNotifyRouter(hub));
+app.use('/api', createAutostartPlanRouter({ autostart, groups, registry, hostProbe }));
+app.use('/api', createDeployRouter({ redeployer, registry, health }));
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
 app.use('/api', createOpsRouter({ events, watchdog, notifier, registry }));
@@ -207,6 +247,8 @@ if (existsSync(webDist)) {
   });
 }
 
+/** Retention runs on the first sweep and then once a day */
+let lastRetentionAt = 0;
 // 周期任务：清扫过期 TTL 服务 + 后台健康检查 + 托管进程对账
 setInterval(() => {
   const expired = registry.sweepExpired();
@@ -229,6 +271,16 @@ setInterval(() => {
   for (const name of [...dropped, ...expired]) icons.forget(name);
   if (registry.list().length > 0) {
     health.checkMany(registry.list()).catch(() => undefined);
+  }
+  // Running services keep their log fd open, so the cap is enforced here by copy-truncate rather than only at launch
+  for (const [name, run] of runtime.list()) {
+    if (run.state === 'running' && rotateLog(run.logFile, 'copytruncate')) console.log(`[sweep] 日志轮转: ${name}`);
+  }
+  if (Date.now() - lastRetentionAt >= 86_400_000) {
+    lastRetentionAt = Date.now();
+    const days = retentionDays();
+    const gone = [...events.prune(days), ...pruneRotatedLogs(path.join(DATA_DIR, 'logs'), days)];
+    if (gone.length > 0) console.log(`[sweep] 清理超过 ${days} 天的事件与轮转日志: ${gone.join(', ')}`);
   }
 }, 15_000).unref();
 
@@ -282,6 +334,14 @@ function scheduleAutostart(): void {
     console.log(`[autostart] ${result.note ?? ''}`);
   };
   void tick();
+}
+
+// resources.json is written every few minutes, so a clean stop writes it once more before exiting
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    resources.flush();
+    process.exit(0);
+  });
 }
 
 /********** 启动顺序（后面的都依赖前面的，别调换） **********

@@ -26,11 +26,10 @@ import {
   mkdirSync,
   openSync,
   readSync,
-  renameSync,
   statSync,
-  unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { rotateLog } from './logRetention.js';
 
 export type ExecMode = 'host' | 'container-nsenter' | 'unavailable';
 
@@ -238,7 +237,7 @@ export function spawnService(ctx: HostContext, opts: SpawnOptions): SpawnOutcome
   }
 
   mkdirSync(join(opts.logFile, '..'), { recursive: true });
-  rotateLog(opts.logFile);
+  rotateLog(opts.logFile, 'rename');
 
   const out = openSync(opts.logFile, 'a');
   let file: string;
@@ -372,24 +371,5 @@ export function readLogTail(
     } catch {
       /* 已关闭 */
     }
-  }
-}
-
-const MAX_LOG_BYTES = 5 * 1024 * 1024;
-
-/** 简单轮转：超过 5MB 就把旧日志留一份 .1，重新开始 */
-function rotateLog(logFile: string): void {
-  try {
-    if (!existsSync(logFile)) return;
-    if (statSync(logFile).size < MAX_LOG_BYTES) return;
-    const prev = `${logFile}.1`;
-    try {
-      unlinkSync(prev);
-    } catch {
-      /* 不存在就算了 */
-    }
-    renameSync(logFile, prev);
-  } catch {
-    /* 轮转失败不影响启动 */
   }
 }

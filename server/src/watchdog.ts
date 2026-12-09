@@ -24,6 +24,7 @@
  */
 import type { EventStore, OpsEventLevel } from './events.js';
 import type { Notifier } from './notify.js';
+import type { NotifyHub } from './notifyHub.js';
 import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
 import type { ServiceControl, LaunchVia } from './serviceControl.js';
@@ -60,6 +61,8 @@ export interface WatchdogDeps {
   control: ServiceControl;
   events: EventStore;
   notifier: Notifier;
+  /** Routes watchdog alerts to channels and logs each outcome */
+  hub: NotifyHub;
 }
 
 export class Watchdog implements OpsHooks {
@@ -164,11 +167,13 @@ export class Watchdog implements OpsHooks {
     // 探活失败不直接当崩溃：交给下面的 evaluate 走正常的崩溃/熔断记账，
     // 免得慢启动的基建服务刚起就被判死。
     let view = this.deps.control.buildRunView(svc, false);
-    if (run.daemonized && svc.critical === true) {
+    // 基建级服务一律探端口，不只守护化的那些：外层进程在（pid 可查）不代表里层在，
+    // hx-pxy 的 nsenter 外壳活着而 run.sh 早退，pid 判活看不出任何异常。
+    if (svc.critical === true) {
       const online = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 1500);
       view = this.deps.control.buildRunView(svc, online);
       // 端口确实不通 -> 把"声称在跑"改判成失败，evaluate 才看得见它
-      if (!online && view.state === 'running') {
+      if (!online && view.state !== 'running') {
         this.deps.runtime.patch(svc.name, { state: 'failed', exitAt: Date.now() });
         view = this.deps.control.buildRunView(svc, false);
       }
@@ -258,6 +263,7 @@ export class Watchdog implements OpsHooks {
     try {
       const r = await this.deps.control.start(svc, { via: 'watchdog' });
       await this.notify('info', svc.name, {
+        kind: 'service.restarted',
         title: fromBoot ? `服务端重启后已恢复服务：${svc.name}` : `服务已自动重启：${svc.name}`,
         body:
           (fromBoot
@@ -320,6 +326,7 @@ export class Watchdog implements OpsHooks {
       });
     }
     await this.notify('error', svc.name, {
+      kind: fatal ? 'service.auto_disabled' : 'service.circuit_open',
       title: fatal ? `已熔断并停用看护：${svc.name}` : `服务连崩已熔断：${svc.name}`,
       body: fatal
         ? `连崩 ${crashCount} 次后连续熔断，看护已自动停用，不会继续重启。请修复后手动启动。`
@@ -328,31 +335,13 @@ export class Watchdog implements OpsHooks {
     });
   }
 
-  /** 发通知 + 把结果如实写进事件流（发不出去也记，不假装发过） */
+  /** 发通知: routing, quiet hours and the event record of each outcome live in NotifyHub */
   async notify(
     level: OpsEventLevel,
     service: string | undefined,
-    req: { title: string; body: string; tag: string },
+    req: { kind: string; title: string; body: string; tag: string },
   ): Promise<void> {
-    const urgency = level === 'error' ? 'critical' : level === 'warn' ? 'normal' : 'low';
-    const result = await this.deps.notifier.send({ ...req, urgency });
-    if (result.ok) {
-      this.deps.events.append({
-        level: 'info',
-        type: 'notify.sent',
-        service,
-        message: `已发送桌面通知: ${req.title}`,
-        detail: { urgency },
-      });
-      return;
-    }
-    this.deps.events.append({
-      level: result.deduped ? 'info' : 'warn',
-      type: result.deduped ? 'notify.skipped' : 'notify.failed',
-      service,
-      message: `${req.title} — 通知未送达: ${result.reason ?? '未知原因'}`,
-      detail: { urgency },
-    });
+    await this.deps.hub.dispatch({ ...req, level, service });
   }
 
   // ────────────────────────── ServiceControl 埋点 ──────────────────────────

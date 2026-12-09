@@ -466,6 +466,80 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
 `GET /api/ops/watchdog` 的 `notify` 字段如实报告；**发不出去不会中断自愈**，
 失败原因会写进事件流（`notify.failed` / `notify.unavailable`）。
 
+### 2.13 部署字段 / 重新部署 / 聚合快照 / 通知渠道 / 自启计划
+
+全部是**新增**接口与可选字段, 旧接口的响应不变。
+
+**注册项的可选部署字段** (`POST /api/services` 与 `PUT /api/services/:name` 都接受):
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `env` | `{ [变量名]: string }` | 无 | 追加给 preStart 与服务进程的环境变量; `PORT` 可覆盖, `HX_WEBX_SERVICE` 不可覆盖; 最多 64 项 |
+| `preStart` | string | 无 | 每次启动前在 `workdir` 下执行 (如 `npm ci && npm run build`); 输出进服务日志; 非零退出则**不启动**并返回 502, 10 分钟超时; 看护的崩溃重启不跑它 |
+| `stopTimeoutMs` | int 0-600000 | 停止 5000 / 杀死后复核 400 | 停止时 SIGTERM 到 SIGKILL 的宽限; 杀死后等进程退出的上限 |
+| `readyTimeoutMs` | int 500-600000 | 8000 | 启动后等端口就绪的时长 |
+
+这四个字段在 PUT 里**缺省 = 保留原值, `null` = 清除** (与其余字段的"缺省即清空"不同, 防止老客户端编辑一次就把 env 丢掉)。
+`env` 会原样出现在 `GET /api/services` 里, 不要放真正的秘密。
+
+**重新部署** `POST /api/services/:name/redeploy`, 体 `{ "pull"?: boolean }`:
+顺序是 `git pull --ff-only` (pull 为 true 时) → `preStart` → 停止 (仅面板托管且在跑时) → 启动。
+构建在停止**之前**, 构建失败时旧实例继续服务。每步一条 `deploy.step` 事件, 结束一条 `deploy.finished`; 失败会按通知路由发 `deploy.failed`。
+成功 200, 失败 502, 两种都带 `data`:
+
+```json
+{ "ok": true, "data": { "name": "demo", "ok": true, "commit": "a1b2c3d", "online": true,
+  "steps": [ { "step": "pull", "ok": true, "durationMs": 820, "message": "已更新到 a1b2c3d" },
+             { "step": "preStart", "ok": true, "durationMs": 15300, "message": "完成" },
+             { "step": "stop", "ok": true, "durationMs": 300, "message": "..." },
+             { "step": "start", "ok": true, "durationMs": 1200, "message": "已启动 (PID 123, 900ms 就绪)" } ] } }
+```
+
+**聚合快照** `GET /api/snapshot`: 面板一次拿全 (服务 + 运行态, 组汇总, 待关注计数, 看护汇总, 未读通知数, 服务端信息, 上次自启)。
+带强 ETag, 请求头 `If-None-Match` 命中时回 **304 无体**。为了让 ETag 只在真变化时变, 行里不含 `uptimeSec` / `lastCheckedAt` / `recentLog` (用 `run.startedAt` 自己算运行时长, 日志走 `/logs`)。
+`data` 形状: `{ version: 1, server, services[], groups[], attention: { failed, degraded, offline, circuitOpen, autoDisabled, total }, watchdog, notifications: { unread, lastReadAt, quietNow }, autostart: { enabled, planItems, lastBoot } }`。
+
+**通知渠道与路由**:
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/notify/config` | `{ channels, rules, quietHours, quietNow, desktop }`; webhook 的 `url` 不返回, 只给 `urlMasked`, header 值一律 `***` |
+| PUT | `/api/notify/config` | 体 `{ channels?, rules?, quietHours? }`, 缺省的部分不动; webhook 省略 `url` 或 header 值写 `***` 表示沿用已存的值; 校验失败 400 |
+| POST | `/api/notify/channels/:id/test` | 经该渠道发一条测试 (不受路由/免打扰/限流影响); 成功 200, 失败 502 |
+| GET | `/api/notify/center?limit=50` | `{ lastReadAt, unread, items }`, items 是 warn/error 事件 (不含 notify.* 与 deploy.step), 新的在前 |
+| POST | `/api/notify/center/read` | 体 `{ until?: epochMs }`, 已读游标前移到 until (默认现在), 只进不退 |
+
+渠道: `{ id: "desktop", type: "desktop", enabled }` 固定存在; webhook 是
+`{ id, type: "webhook", name, enabled, url, method: "POST"|"PUT"|"GET", headers, bodyTemplate? }`。
+`bodyTemplate` 是 JSON 文本, 可用 `{{title}} {{body}} {{level}} {{kind}} {{service}} {{at}} {{host}}` (按 JSON 字符串转义代入); url 里也可用占位符 (URL 编码代入)。例:
+
+```json
+{ "id": "ntfy", "type": "webhook", "url": "https://ntfy.sh/", "method": "POST", "headers": {},
+  "bodyTemplate": "{\"topic\":\"my-topic\",\"title\":\"{{title}}\",\"message\":\"{{body}}\"}" }
+{ "id": "tg", "type": "webhook", "url": "https://api.telegram.org/bot<TOKEN>/sendMessage", "method": "POST", "headers": {},
+  "bodyTemplate": "{\"chat_id\":123456,\"text\":\"{{title}}\\n{{body}}\"}" }
+```
+
+路由规则 `{ kinds: ["*" | "service.*" | "service.circuit_open"...], minLevel: "info"|"warn"|"error", channels: [id...] }`, 命中任一规则即发往其渠道。
+当前会被路由的 kind: `service.restarted`, `service.circuit_open`, `service.auto_disabled`, `deploy.failed`, `autostart.failed`。资源告警只进事件流, 不发通知。
+免打扰 `quietHours: { enabled, start: "23:00", end: "07:00", timezone: "Asia/Shanghai", allowErrors }`: 时段内不发 (allowErrors 时 error 级照发), 但都记 `notify.skipped` 事件。
+被每分钟上限丢掉的条数会在该渠道下一条送达的通知里附一行汇总。默认配置等于以前的行为: 一切发桌面。配置存 `data/notify.json` (0600)。
+
+**自启计划**:
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/autostart/plan` | `{ version: 1, items: [{ kind: "group"|"service", name, delayMs, waitReady, readyTimeoutMs }] }` |
+| PUT | `/api/autostart/plan` | 体 `{ items }`, 按顺序执行; group 项同时把该组的 `autostart` 标记设为 true, 不在计划里的组设为 false |
+| GET | `/api/autostart/boots?limit=20` | 每次编排一份报告 (新的在前): `{ at, trigger, ok, durationMs, note, items: [{ kind, name, result, startedAt, durationMs, delayMs, ready, message, members }] }`, result 取 `started / skipped / failed / partial / not_ready / missing` |
+| GET | `/api/autostart/host?refresh=1` | 宿主层: `{ inContainer, docker: { enabled }, container: { name, restartPolicy }, panelAutostart, ready, hints }`, 缓存 60s |
+
+组上的 `autostart` 标记仍是"这个组开不开机自启"的唯一事实, 老的 `POST /api/groups` 改它照样生效; 计划只多管顺序, 延时, 等就绪, 以及单个服务项。
+第一次读计划时按组的标记迁移, 之后重复读不会变。`waitReady` 为 true 时, 本项启动的成员要在 `readyTimeoutMs` (默认 30s) 内通过健康检查, 否则记 `not_ready`, 后面的项照常继续。
+宿主层没就绪时 (Docker 没开机自启或容器 restart policy 不对), 在宿主上跑 `scripts/install-autostart.sh` (幂等, 不会重启容器)。
+
+`GET /healthz` 不需要登录, 只回 `{ "ok": true }`, 给容器 HEALTHCHECK 用。
+
 ### 2.9 服务端信息
 
 ```
@@ -581,6 +655,15 @@ curl -s -X POST "$BASE/api/autostart/run" \
 
 # 17. 删组（只删编排，不动进程）
 curl -s -X DELETE "$BASE/api/groups/myproj"
+
+# 18. 一次拿全面板状态 (带 ETag, 没变化回 304)
+curl -s -i "$BASE/api/snapshot" -H 'If-None-Match: "<上次的 ETag>"'
+
+# 19. 重新部署: git pull, preStart, 重启
+curl -s -X POST "$BASE/api/services/my-api/redeploy" -H 'content-type: application/json' -d '{"pull":true}'
+
+# 20. 看最近几次开机自启报告
+curl -s "$BASE/api/autostart/boots?limit=5"
 ```
 
 ---

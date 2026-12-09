@@ -23,7 +23,7 @@ export interface RegisteredService {
 }
 
 /** 托管运行状态 */
-export type RunState = 'running' | 'stopped' | 'failed';
+export type RunState = 'running' | 'stopped' | 'failed' | 'degraded';
 
 /**
  * 崩溃看护状态（与 server/src/types.ts 的 RespawnState 对齐）。

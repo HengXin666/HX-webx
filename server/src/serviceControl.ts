@@ -26,6 +26,8 @@ import {
   type HostContext,
 } from './launcher.js';
 import { findProcessOnPort, isProcessAlive, killProcess, waitForPortReady } from './processUtils.js';
+import { DEFAULT_KILL_CHECK_MS, DEFAULT_READY_TIMEOUT_MS, DEFAULT_STOP_GRACE_MS, serviceEnv } from './deployFields.js';
+import { runHostCommand, waitForExit } from './hostExec.js';
 import { adoptedRespawn, defaultRespawn, respawnOfRun } from './supervisor.js';
 import type {
   KillByPortResult,
@@ -38,8 +40,8 @@ import type {
   StopResult,
 } from './types.js';
 
-/** 启动后等待端口就绪的宽限期 */
-const READY_TIMEOUT_MS = 8000;
+/** preStart is a build step, so it gets minutes rather than the start window */
+export const PRESTART_TIMEOUT_MS = 10 * 60_000;
 /** 卡片上直接显示的日志行数 */
 const CARD_LOG_LINES = 10;
 /** 卡片日志最多读这么多字节（每 3 秒轮询一次，别读整份大日志） */
@@ -73,6 +75,12 @@ export interface OpsHooks {
   onStopped(name: string, signal: string, message: string): void;
   /** 面板「杀死」：按端口清进程（2026-10-05 新增，见 onKilled 的说明） */
   onKilled(name: string, signal: string, pids: number[], unregistered: boolean): void;
+}
+
+export interface StartOptions {
+  via?: LaunchVia;
+  /** Redeploy already ran preStart before stopping the old instance */
+  skipPreStart?: boolean;
 }
 
 /** 带 HTTP 语义的业务错误 */
@@ -139,7 +147,7 @@ export class ServiceControl {
   }
 
   /** 组装运行态视图（每次请求现算：进程随时会死，不能缓存） */
-  buildRunView(svc: RegisteredService, probedOnline: boolean): RunView {
+  buildRunView(svc: RegisteredService, probedOnline: boolean, opts: { withLog?: boolean } = {}): RunView {
     const run = this.runtime.get(svc.name);
     const configured = Boolean(svc.startCommand?.trim()) && Boolean(svc.workdir?.trim());
     const envOk = this.host.mode !== 'unavailable';
@@ -162,7 +170,12 @@ export class ServiceControl {
         note = '进程已不存在（服务端重启或进程自行退出）';
       } else {
         state = run.state;
-        if (state === 'running' && !probedOnline) note = '进程在，但健康检查尚未通过';
+        // 外层进程活着不等于服务活着: nsenter 之类的包装进程会一直挂着,
+        // 里面真正干活的子进程死了却查不到。健康探针失败时不许再说「运行中」。
+        if (state === 'running' && !probedOnline) {
+          state = 'degraded';
+          note = '外层进程在，但健康检查未通过：里层服务可能已退出，端口不再响应';
+        }
       }
     }
 
@@ -183,7 +196,7 @@ export class ServiceControl {
     else if (daemonized) stopBlockedReason = '命令自行守护化，没有可终止的 PID';
 
     const recentLog =
-      run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
+      opts.withLog !== false && run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
     // 看护状态（未托管时 undefined；旧记录按"已纳入、待观测"呈现）
     const respawn = respawnOfRun(run);
 
@@ -217,7 +230,7 @@ export class ServiceControl {
    * `via` 决定看护状态怎么记（见 LaunchVia 的说明），默认 `panel` ——
    * 面板按钮与 API 直调是同一语义（都是人/脚本明确要求的启动）。
    */
-  async start(svc: RegisteredService, opts: { via?: LaunchVia } = {}): Promise<LaunchResult> {
+  async start(svc: RegisteredService, opts: StartOptions = {}): Promise<LaunchResult> {
     // 单实例闸门（2026-10-11）—— 修 gh-pool-api 那种「连崩」的自伤循环。
     //
     // 症状：面板「启动」与看护「自动重启」在 1s 内抢跑，各起一个实例；第二个
@@ -242,7 +255,7 @@ export class ServiceControl {
   }
 
   /** 真正的启动逻辑；只允许经由 start() 调用（那里有单实例闸门） */
-  private async startImpl(svc: RegisteredService, opts: { via?: LaunchVia } = {}): Promise<LaunchResult> {
+  private async startImpl(svc: RegisteredService, opts: StartOptions): Promise<LaunchResult> {
     const via = opts.via ?? 'panel';
     if (!this.opts.killEnabled) {
       throw new ServiceError(403, '服务端已禁用启动功能（KILL_ENABLED=false）');
@@ -287,14 +300,16 @@ export class ServiceControl {
     this.opts.hooks?.onLaunchAttempt(svc.name, via);
 
     const logFile = this.logFileFor(svc.name);
+    // Crash restarts skip preStart: the code did not change, and a long build here would hold the watchdog tick for every service
+    if (svc.preStart && !opts.skipPreStart && via !== 'watchdog') await this.runPreStart(svc, via, logFile);
+    const readyTimeoutMs = svc.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     let outcome;
     try {
       outcome = spawnService(this.host, {
         workdir: svc.workdir,
         command: svc.startCommand,
         logFile,
-        // 把注册端口透给子进程，便于服务自己用（可选，不强制）
-        env: { PORT: String(svc.port), HX_WEBX_SERVICE: svc.name },
+        env: serviceEnv(svc),
       });
     } catch (err) {
       throw new ServiceError(500, `启动失败: ${(err as Error).message}`);
@@ -331,7 +346,7 @@ export class ServiceControl {
       svc.port,
       svc.protocol,
       svc.healthPath ?? '/',
-      READY_TIMEOUT_MS,
+      readyTimeoutMs,
     );
     const logTail = readLogTail(logFile, 40, 64 * 1024).content;
 
@@ -354,7 +369,7 @@ export class ServiceControl {
         startedAt: run.startedAt,
         online: false,
         readyMs: null,
-        warning: `进程已启动（PID ${outcome.pid}），但 ${READY_TIMEOUT_MS / 1000}s 内端口 ${svc.port} 未就绪；请检查启动命令或注册端口`,
+        warning: `进程已启动（PID ${outcome.pid}），但 ${readyTimeoutMs / 1000}s 内端口 ${svc.port} 未就绪；请检查启动命令或注册端口`,
         logTail,
       };
     }
@@ -382,6 +397,27 @@ export class ServiceControl {
     };
   }
 
+  /**
+   * preStart runs before spawn, in workdir, with the service env, output into the service log.
+   * A failure is recorded as a start failure and nothing is spawned.
+   */
+  async runPreStart(svc: RegisteredService, via: LaunchVia, logFile: string): Promise<void> {
+    const r = await runHostCommand(this.host, {
+      workdir: svc.workdir!,
+      command: svc.preStart!,
+      env: serviceEnv(svc),
+      logFile,
+      label: 'preStart',
+      timeoutMs: PRESTART_TIMEOUT_MS,
+    });
+    if (r.ok) return;
+    const why = r.error ?? (r.timedOut ? `超时 ${PRESTART_TIMEOUT_MS / 1000}s` : `退出码 ${r.code}`);
+    const reason = `preStart 失败（${why}），未启动服务`;
+    this.opts.hooks?.onStartFailed(svc.name, via, reason);
+    const tail = r.tail.trim().split('\n').slice(-15).join('\n');
+    throw new ServiceError(502, `${reason}${tail ? `\n--- 日志 ---\n${tail}` : ''}`);
+  }
+
   /** 停止服务（只针对面板托管启动的那些） */
   async stop(svc: RegisteredService, signal: 'SIGTERM' | 'SIGKILL'): Promise<StopResult> {
     if (!this.opts.killEnabled) {
@@ -400,7 +436,7 @@ export class ServiceControl {
     }
 
     const result = await terminateGroup(target, {
-      graceMs: signal === 'SIGKILL' ? 0 : 5000,
+      graceMs: signal === 'SIGKILL' ? 0 : (svc.stopTimeoutMs ?? DEFAULT_STOP_GRACE_MS),
       force: signal === 'SIGKILL',
     });
     // ⚠️ 只有**确认进程组真的没了**才写 stopped（2026-10-11 修）。
@@ -531,11 +567,8 @@ export class ServiceControl {
     // 用户以为杀掉了、看护也以为用户不想它活，两边都不管，端口被一个幽灵占着）。
     //
     // 给一小段宽限再复核：SIGTERM 需要时间走完清理，SIGKILL 几乎是立即的。
-    await new Promise((r) => setTimeout(r, signal === 'SIGKILL' ? 150 : 400));
-    const survivors: number[] = [];
-    for (const r of results) {
-      if (r.ok && isProcessAlive(r.pid)) survivors.push(r.pid);
-    }
+    const signalled = results.filter((r) => r.ok).map((r) => r.pid);
+    const survivors = await waitForExit(signalled, signal === 'SIGKILL' ? 150 : (svc.stopTimeoutMs ?? DEFAULT_KILL_CHECK_MS));
     if (survivors.length > 0) {
       // 没杀干净：如实回报，**不动托管记录**（保持 running，看护仍在看护它，
       // 用户可以在面板上再试一次或改用「停止」）。谎报 stopped 会制造幽灵占用。

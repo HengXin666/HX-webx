@@ -4,9 +4,12 @@
  * 前端有一份独立拷贝（web/src/types.ts），改这里记得同步；
  * 这是已知的重复，换来前端不跨包引用源码。
  */
+import type { DeployFields, DeployFieldsInput } from './platformTypes.js';
+
+export * from './platformTypes.js';
 
 /** 服务注册信息 */
-export interface RegisteredService {
+export interface RegisteredService extends DeployFields {
   /** 注册名（唯一，小写字母/数字/中划线/点） */
   name: string;
   /** 服务端监听的地址：localhost / 127.0.0.1 / 局域网 IP 等 */
@@ -59,7 +62,7 @@ export interface RegisteredService {
 }
 
 /** 托管运行状态（派生状态，不是声明） */
-export type RunState = 'running' | 'stopped' | 'failed';
+export type RunState = 'running' | 'stopped' | 'failed' | 'degraded';
 
 /**
  * 面板托管的一次运行记录 —— 落盘 `data/runtime.json`。
@@ -222,7 +225,7 @@ export interface ServiceRuntime {
 export type ServiceView = RegisteredService & ServiceRuntime & { groups: string[] };
 
 /** 注册请求体 */
-export interface RegisterRequest {
+export interface RegisterRequest extends DeployFieldsInput {
   /** 注册名（必填，全局唯一） */
   name: string;
   /** 端口（必填） */
