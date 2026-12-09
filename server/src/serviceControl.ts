@@ -147,7 +147,7 @@ export class ServiceControl {
   }
 
   /** 组装运行态视图（每次请求现算：进程随时会死，不能缓存） */
-  buildRunView(svc: RegisteredService, probedOnline: boolean): RunView {
+  buildRunView(svc: RegisteredService, probedOnline: boolean, opts: { withLog?: boolean } = {}): RunView {
     const run = this.runtime.get(svc.name);
     const configured = Boolean(svc.startCommand?.trim()) && Boolean(svc.workdir?.trim());
     const envOk = this.host.mode !== 'unavailable';
@@ -196,7 +196,7 @@ export class ServiceControl {
     else if (daemonized) stopBlockedReason = '命令自行守护化，没有可终止的 PID';
 
     const recentLog =
-      run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
+      opts.withLog !== false && run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
     // 看护状态（未托管时 undefined；旧记录按"已纳入、待观测"呈现）
     const respawn = respawnOfRun(run);
 

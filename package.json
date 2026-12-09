@@ -30,7 +30,8 @@
     "test:directurl": "node server/test/directurl.test.mjs",
     "test:deploy": "node server/test/deploy.test.mjs",
     "test:notify": "node server/test/notify.test.mjs",
-    "test:autostart": "node server/test/autostart.test.mjs"
+    "test:autostart": "node server/test/autostart.test.mjs",
+    "test:snapshot": "node server/test/snapshot.test.mjs"
   },
   "keywords": [
     "service-discovery",

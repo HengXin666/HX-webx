@@ -1,6 +1,6 @@
 // Wire and on-disk shapes of the server platform features; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import type { OpsEvent, OpsEventLevel } from './events.js';
-import type { GroupActionItem } from './types.js';
+import type { AutostartMode, GroupActionItem, RegisteredService, RunView } from './types.js';
 
 /** Optional deploy fields on a registry entry; absent means the built-in default */
 export interface DeployFields {
@@ -190,4 +190,74 @@ export interface HostAutostartStatus {
   ready: boolean;
   hints: string[];
   checkedAt: number;
+}
+
+/** One service row of the snapshot; volatile fields are left out so the ETag only moves on real change */
+export type SnapshotService = RegisteredService & {
+  online: boolean;
+  failCount: number;
+  groups: string[];
+  run: Omit<RunView, 'recentLog' | 'uptimeSec'>;
+};
+
+export interface SnapshotGroup {
+  name: string;
+  title?: string;
+  order: number;
+  members: string[];
+  autostart: boolean;
+  total: number;
+  onlineCount: number;
+  runningCount: number;
+  healthy: boolean;
+  empty: boolean;
+}
+
+export interface SnapshotAttention {
+  /** Managed runs in failed state */
+  failed: number;
+  /** Managed runs whose process lives but whose health check fails */
+  degraded: number;
+  /** Registered services that are neither online nor deliberately stopped */
+  offline: number;
+  circuitOpen: number;
+  autoDisabled: number;
+  total: number;
+}
+
+export interface SnapshotServer {
+  name: string;
+  version: string;
+  pid: number;
+  startedAt: number;
+  bootedAt: number;
+  execMode: string;
+  execDetail: string;
+  killEnabled: boolean;
+  launchEnabled: boolean;
+  autostartMode: AutostartMode;
+  autostartDetail: string;
+  serviceCount: number;
+  groupCount: number;
+}
+
+/** GET /api/snapshot */
+export interface Snapshot {
+  version: 1;
+  server: SnapshotServer;
+  services: SnapshotService[];
+  groups: SnapshotGroup[];
+  attention: SnapshotAttention;
+  watchdog: {
+    enabled: boolean;
+    intervalMs: number;
+    watched: number;
+    armed: number;
+    restarting: number;
+    circuitOpen: number;
+    disabled: number;
+    totalAutoRestarts: number;
+  };
+  notifications: { unread: number; lastReadAt: number; quietNow: boolean };
+  autostart: { enabled: boolean; planItems: number; lastBoot: BootReportSummary | null };
 }

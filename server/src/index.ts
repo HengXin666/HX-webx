@@ -34,6 +34,8 @@ import { ReminderEngine } from './reminders.js';
 import { NotifyHub } from './notifyHub.js';
 import { Redeployer } from './deploy.js';
 import { HostAutostartProbe } from './hostAutostart.js';
+import { buildSnapshot } from './snapshot.js';
+import { createSnapshotRouter } from './routes/snapshot.js';
 import { createNotifyRouter } from './routes/notify.js';
 import { createAutostartPlanRouter } from './routes/autostartPlan.js';
 import { createDeployRouter } from './routes/deploy.js';
@@ -190,7 +192,16 @@ app.use(
 // ---- 服务组 / 自启动 ----
 app.use('/api', createGroupRouter({ groups, registry, health, groupControl, autostart }));
 
-// ---- 通知渠道与通知中心 / 自启计划 / 重新部署 ----
+// ---- 聚合快照 / 通知渠道与通知中心 / 自启计划 / 重新部署 ----
+app.use(
+  '/api',
+  createSnapshotRouter(() =>
+    buildSnapshot({
+      registry, health, groups, control, watchdog, hub, autostart,
+      version: '0.4.0', killEnabled: KILL_ENABLED, bootedAt, startedAt: bootedAt,
+    }),
+  ),
+);
 app.use('/api', createNotifyRouter(hub));
 app.use('/api', createAutostartPlanRouter({ autostart, groups, registry, hostProbe }));
 app.use('/api', createDeployRouter({ redeployer, registry, health }));

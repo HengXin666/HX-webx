@@ -71,8 +71,17 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 - `GET /api/autostart/host` 经宿主通道跑 `systemctl is-enabled docker` 与 `docker inspect` 读 restart policy, 60s 缓存, 只在有人问时跑。
   `scripts/install-autostart.sh` 幂等地补齐这两项, 用 `docker update --restart`, 不重启容器。
 
+### 六、聚合快照 `GET /api/snapshot` (snapshot.ts, routes/snapshot.ts)
+
+一次返回服务行, 组汇总, 待关注计数, 看护汇总, 未读通知数, 服务端信息, 上次自启。
+强 ETag 是响应体的 sha1, `If-None-Match` 命中回 304。
+服务行**不含** `uptimeSec`, `lastCheckedAt`, `recentLog`: 它们每次读都变, 留着 ETag 永远不命中;
+`recentLog` 还要为每个服务读一次日志尾巴, 所以 `buildRunView` 多了 `withLog: false`。
+组汇总从同一批服务行算, 不再走 `buildGroupView` 的第二遍。
+
 ## Consequences
 
+- 面板前端可以只轮询 `/api/snapshot` 一个接口, 没变化时是 304 无体。
 - 新的落盘文件: `data/notify.json`, `data/autostart-plan.json`, `data/ops/boots.jsonl`; 全是版本化的小文件, 读坏时回默认, 不影响启动。
 - 崩溃 (非正常退出) 时资源曲线最多丢 5 分钟, 正常停止不丢。
 - 超过保留期的事件与轮转日志会被删除, 这是有意的用户数据删除, 阈值可用环境变量放宽。
@@ -82,6 +91,9 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 ## Alternatives considered
 
 - **什么都不做**: 零改动, 但实测的写盘量, 长跑服务无限增长的日志, 离开桌面就收不到的通知, 看不见的开机结果都留着。各项都是增量与可选字段, 旧接口不变, 回退只需撤掉新文件。
+- **不做快照, 让前端继续拉 5 个接口**: 零改动, 但每个标签页每分钟约 100 个请求, 每个都做健康检查与读日志尾巴, 且没有缓存协商。快照只是把已有的数据源拼在一起, 代价小。
+- **SSE / WebSocket 推送**: 能把轮询降到接近零, 但事件流那篇已明确否决 (多一套断线重连与鉴权面); 快照 + 304 拿到大部分收益, 不重开那条决策。
+- **ETag 用弱校验或时间戳**: Express 默认的弱 ETag 对已有接口一直存在, 但响应里有每次都变的字段, 从不命中。真正的修法是把易变字段移出快照, 而不是换一种 ETag。
 - **通知做成每种服务一个内置渠道 (ntfy, Telegram, Gotify 各写一份)**: 体验更好填, 但三份代码三份维护; 通用 webhook + JSON 模板覆盖它们, 文档里给出模板。
 - **浏览器 Notification 当主通道**: 已被否决 (标签页关了就没了), 面板内通知中心只做"补看"。
 - **资源告警也走路由发桌面 / webhook**: 2026-10-27 已否决 (训练用户无视通知), 保持只进事件流, 现在它们出现在通知中心的未读里。
