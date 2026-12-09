@@ -1,13 +1,17 @@
-// Register / edit form. In edit mode the name is locked: it is the registry key, the log file name and what groups refer to
+// Register / edit form. In edit mode the name is locked: it is the registry key, the log file name and what groups refer to.
+// Deploy fields (env, preStart, timeouts) are sent as null when cleared on edit, because the server keeps a field that is omitted
 import { useState, type ChangeEvent } from 'react';
 import { Alert, AlertDescription } from '@hx/ui/ui/alert';
 import { Button } from '@hx/ui/ui/button';
 import { Field } from '@hx/ui/ui/field';
 import { Input } from '@hx/ui/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hx/ui/ui/select';
+import { Separator } from '@hx/ui/ui/separator';
+import { Textarea } from '@hx/ui/ui/textarea';
 import { StatefulButton } from '@hx/ui/interactions';
 import { checkPort, registerService, updateService } from '../../data/actions';
 import type { RegisterRequest, ServiceView } from '../../types';
+import { duplicateKeys, KeyValueList, toRecord, toRows, type KvRow } from '../../ui/KeyValueList';
 
 interface FormValues {
   name: string;
@@ -21,6 +25,10 @@ interface FormValues {
   startCommand: string;
   icon: string;
   ttlMs: string;
+  preStart: string;
+  env: KvRow[];
+  stopTimeoutSec: string;
+  readyTimeoutSec: string;
 }
 
 const EMPTY: FormValues = {
@@ -35,7 +43,13 @@ const EMPTY: FormValues = {
   startCommand: '',
   icon: '',
   ttlMs: '',
+  preStart: '',
+  env: [],
+  stopTimeoutSec: '',
+  readyTimeoutSec: '',
 };
+
+const secText = (ms: number | undefined) => (ms === undefined ? '' : String(ms / 1000));
 
 function fromService(s: ServiceView): FormValues {
   return {
@@ -50,11 +64,18 @@ function fromService(s: ServiceView): FormValues {
     startCommand: s.startCommand ?? '',
     icon: s.icon ?? '',
     ttlMs: s.ttlMs > 0 ? String(s.ttlMs) : '',
+    preStart: s.preStart ?? '',
+    env: toRows(s.env),
+    stopTimeoutSec: secText(s.stopTimeoutMs),
+    readyTimeoutSec: secText(s.readyTimeoutMs),
   };
 }
 
-function toRequest(v: FormValues): RegisterRequest {
+function toRequest(v: FormValues, editing: boolean): RegisterRequest {
   const opt = (x: string) => x.trim() || undefined;
+  const cleared = editing ? null : undefined;
+  const ms = (x: string) => (x.trim() ? Math.round(Number(x) * 1000) : cleared);
+  const env = toRecord(v.env);
   return {
     name: v.name.trim(),
     port: Number(v.port),
@@ -68,8 +89,14 @@ function toRequest(v: FormValues): RegisterRequest {
     icon: opt(v.icon),
     source: 'manual',
     ttlMs: v.ttlMs.trim() ? Number(v.ttlMs) : 0,
+    preStart: v.preStart.trim() || cleared,
+    env: Object.keys(env).length > 0 ? env : cleared,
+    stopTimeoutMs: ms(v.stopTimeoutSec),
+    readyTimeoutMs: ms(v.readyTimeoutSec),
   };
 }
+
+type TextKey = Exclude<keyof FormValues, 'env'>;
 
 const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
@@ -77,8 +104,8 @@ export function RegisterForm({ editing, onDone }: { editing?: ServiceView; onDon
   const [form, setForm] = useState<FormValues>(() => (editing ? fromService(editing) : EMPTY));
   const [error, setError] = useState<string | null>(null);
   const [portInfo, setPortInfo] = useState<{ ok: boolean; text: string } | null>(null);
-  const set = (k: keyof FormValues) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
-  const text = (k: keyof FormValues) => ({ value: form[k], onChange: (e: ChangeEvent<HTMLInputElement>) => set(k)(e.target.value), spellCheck: false });
+  const set = (k: TextKey) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const text = (k: TextKey) => ({ value: form[k], onChange: (e: ChangeEvent<HTMLInputElement>) => set(k)(e.target.value), spellCheck: false });
   const port = Number(form.port);
   const portValid = Number.isInteger(port) && port >= 1 && port <= 65535;
 
@@ -91,14 +118,20 @@ export function RegisterForm({ editing, onDone }: { editing?: ServiceView; onDon
     if (!editing && !form.name.trim()) throw new Error(setErr('请填写注册名'));
     if (!editing && !NAME_RE.test(form.name.trim())) throw new Error(setErr('注册名仅支持字母/数字/中划线/点, 且不能以符号开头'));
     if (!portValid) throw new Error(setErr('端口必须是 1-65535 的整数'));
+    const dup = duplicateKeys(form.env);
+    if (dup.length > 0) throw new Error(setErr(`环境变量重复: ${dup.join(', ')}`));
+    for (const [label, v, min] of [['停止宽限', form.stopTimeoutSec, 0], ['就绪等待', form.readyTimeoutSec, 0.5]] as const) {
+      const n = Number(v);
+      if (v.trim() && !(Number.isFinite(n) && n >= min && n <= 600)) throw new Error(setErr(`${label}必须是 ${min}-600 秒`));
+    }
     setError(null);
     try {
       if (editing) {
-        const { name: _name, ...rest } = toRequest(form);
+        const { name: _name, ...rest } = toRequest(form, true);
         await updateService(editing.name, rest);
         onDone(editing.name);
       } else {
-        const s = await registerService(toRequest(form));
+        const s = await registerService(toRequest(form, false));
         onDone(s.name);
       }
     } catch (e) {
@@ -179,6 +212,25 @@ export function RegisterForm({ editing, onDone }: { editing?: ServiceView; onDon
       <Field label="TTL 毫秒" description="0 或留空 = 长期有效; 例如 3600000 = 1 小时后自动下线">
         <Input value={form.ttlMs} onChange={(e) => set('ttlMs')(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="0" />
       </Field>
+      <Separator />
+      <div>
+        <div className="text-sm font-medium">部署</div>
+        <p className="text-xs text-muted-foreground">都可留空; 从面板或开机自启启动时生效, 「重新部署」也按这里执行</p>
+      </div>
+      <Field label="启动前构建 (preStart)" description="每次启动前在项目路径下执行, 非零退出则不启动; 例如 npm ci && npm run build. 看护的崩溃重启不跑它">
+        <Textarea value={form.preStart} onChange={(e) => set('preStart')(e.target.value)} placeholder="npm ci && npm run build" rows={2} className="font-mono" spellCheck={false} />
+      </Field>
+      <Field label="环境变量" description="追加给构建与服务进程; PORT 可覆盖. 会原样出现在服务列表接口里, 真正的秘密请用凭据">
+        <KeyValueList rows={form.env} onChange={(env) => setForm((f) => ({ ...f, env }))} keyPlaceholder="NODE_ENV" valuePlaceholder="production" addLabel="添加变量" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="就绪等待 (秒)" description="启动后等端口应答的时长, 留空 = 8">
+          <Input value={form.readyTimeoutSec} onChange={(e) => set('readyTimeoutSec')(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" placeholder="8" />
+        </Field>
+        <Field label="停止宽限 (秒)" description="SIGTERM 到 SIGKILL 之间, 留空 = 5">
+          <Input value={form.stopTimeoutSec} onChange={(e) => set('stopTimeoutSec')(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" placeholder="5" />
+        </Field>
+      </div>
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>

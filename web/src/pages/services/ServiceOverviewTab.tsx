@@ -57,6 +57,14 @@ export function ServiceOverviewTab({ svc }: { svc: ServiceView }) {
             )}
             {svc.startCommand && <CopyField label="启动命令" value={svc.startCommand} size="sm" />}
             {full && <CopyField label="完整命令" value={full} size="sm" description="cd 到项目路径再启动, 可直接粘进终端" />}
+            {svc.preStart && <CopyField label="启动前构建 (preStart)" value={svc.preStart} size="sm" description="每次从面板或自启启动前在项目路径下执行; 看护的崩溃重启不跑它" />}
+            <MetaList
+              rows={[
+                ['环境变量', svc.env && Object.keys(svc.env).length > 0 ? <span className="font-mono">{Object.keys(svc.env).join(' · ')}</span> : '无'],
+                ['就绪等待', svc.readyTimeoutMs ? `${svc.readyTimeoutMs / 1000}s` : '默认 8s'],
+                ['停止宽限', svc.stopTimeoutMs !== undefined ? `${svc.stopTimeoutMs / 1000}s` : '默认 5s'],
+              ]}
+            />
           </div>
         </Section>
       </div>
