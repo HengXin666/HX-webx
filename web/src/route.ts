@@ -1,135 +1,153 @@
-/**
- * 面板内页面 ↔ 浏览器地址的唯一映射（用户 2026-10-09: 每个页面都应该有一个 url,
- * 不然我无法直接跳转）。
- *
- * 为什么必须有这一层: 页面此前只活在 React 的 state 里。地址栏永远是 /,
- * 于是刷新回总览、收藏不到某一屏、也没法把「去看运维页」这件事粘给别人。
- * 页面本身没变, 缺的只是**把当前页面暴露成地址**这一步。
- *
- * 三个刻意的取舍:
- * - 路径式而不是哈希式 (/ops 而非 /#/ops): 服务端 server/src/index.ts 已有
- *   SPA fallback (非 /api、/proxy 的 GET 一律回 index.html), 路径式刷新即直达,
- *   不用改服务端; 哈希式虽然不依赖服务端, 但地址里多一个 #, 而且服务端日志
- *   看不到访问了哪一屏。
- * - 路径名与内部 tab id 解耦: 内部 id 沿用历史叫法 (all = 全部服务), 直接拿它
- *   当路径就会出现 /all 这种对外看不懂的地址。映射表放在这里一处, 以后改对外
- *   名字不必碰渲染逻辑。
- * - 未知路径落回总览, 不报错: 手改地址打成 /nope 时给一个能用的页面, 比给一堆
- *   红色报错更符合「这是我自己手打的」这一事实。
- *
- * 为什么查询串只放 q: 搜索态进地址是同一个诉求的另一半 —— 某个服务加搜索态
- * 要能整条 URL 直达。但只把 q 写进地址, 弹窗开没开、端口面板展没展开这类瞬时
- * UI 状态不进地址, 否则前进后退会变成「关一个弹窗」这种无意义的步骤。
- */
-import { useCallback, useEffect, useState } from 'react';
-import type { PanelTab } from './types';
+// Path routes and query filters of the panel; pure so the route test can assert them. See .agents/notes/implemented/architecture/2026-12-10-web-platform-ia-and-data-layer.md
 
-/** 对外路径名。这份表是唯一真源, 侧栏与地址都从它派生。 */
-const PATH_OF: Record<PanelTab, string> = {
-  overview: 'overview',
-  all: 'services',
-  groups: 'groups',
-  autostart: 'autostart',
-  reminders: 'reminders',
-  resources: 'resources',
-  ops: 'ops',
-};
+export const SERVICE_TABS = ['overview', 'logs', 'config', 'resources', 'events'] as const;
+export const MONITOR_TABS = ['resources', 'watchdog', 'ports'] as const;
+export const SETTINGS_SECTIONS = ['general', 'credentials', 'ai', 'about'] as const;
 
-const TAB_OF: Record<string, PanelTab> = Object.fromEntries(
-  (Object.entries(PATH_OF) as Array<[PanelTab, string]>).map(([tab, seg]) => [seg, tab]),
-) as Record<string, PanelTab>;
+export type ServiceTab = (typeof SERVICE_TABS)[number];
+export type MonitorTab = (typeof MONITOR_TABS)[number];
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-export interface RouteState {
-  tab: PanelTab;
-  /** 列表筛选词（只在看列表的页面有意义） */
-  q: string;
-  /**
-   * 地址本身是不是一个已知页面（false = 未知路径被兜底成了总览）。
-   * 有这个标记才能把 /nope 的地址栏**改写**成 /overview —— 否则地址栏写着
-   * /nope 而页面显示总览, 用户按刷新会得到同一个地址、误以为 /nope 是个真页面。
-   */
+export type Route =
+  | { page: 'overview' }
+  | { page: 'services' }
+  | { page: 'service-new' }
+  | { page: 'service'; name: string; tab: ServiceTab }
+  | { page: 'groups' }
+  | { page: 'group-new' }
+  | { page: 'group'; name: string }
+  | { page: 'group-edit'; name: string }
+  | { page: 'monitor'; tab: MonitorTab }
+  | { page: 'events' }
+  | { page: 'notifications' }
+  | { page: 'autostart' }
+  | { page: 'reminders' }
+  | { page: 'reminder-new' }
+  | { page: 'reminder-edit'; id: string }
+  | { page: 'settings'; section: SettingsSection };
+
+export type Page = Route['page'];
+
+export interface Parsed {
+  route: Route;
+  // false when the address was unknown, legacy or incomplete and the bar should be rewritten to href(route)
   canonical: boolean;
 }
 
-/**
- * 从地址解析出页面与筛选词。参数可注入, 好处是解析逻辑能被单独断言
- * —— 不必真的改 window.location 才能测。
- *
- * 未知路径（手打错、或旧书签）时返回 canonical=true 的调用方会把它改写成总览。
- * 不直接 throw: 地址是用户手打的, 打错了给一个能用的页面比给一堆红色报错合适。
- */
-export function parseLocation(pathname: string, search: string): RouteState {
-  const seg = pathname.split('/').filter(Boolean)[0] ?? '';
-  return {
-    tab: TAB_OF[seg] ?? 'overview',
-    q: new URLSearchParams(search).get('q') ?? '',
-    canonical: seg === '' || seg in TAB_OF,
-  };
+const OVERVIEW: Route = { page: 'overview' };
+
+function oneOf<T extends string>(list: readonly T[], v: string | undefined): T | undefined {
+  return list.find((x) => x === v);
 }
 
-/** 页面 + 筛选词 → 地址。q 为空时不留空 ?q=。 */
-export function buildHref(tab: PanelTab, q?: string): string {
-  const base = '/' + PATH_OF[tab];
-  const query = (q ?? '').trim();
-  return query ? base + '?q=' + encodeURIComponent(query) : base;
+function dec(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
 }
 
-/**
- * 当前页面状态, 与地址保持同步。
- *
- * navigate 默认 push（切页面是要能用后退键回去的）, 搜索框这类高频输入要显式
- * 传 replace —— 否则打 10 个字就往历史里塞 10 条, 后退键会变成一个字一个字往回删。
- *
- * 换页面会丢掉搜索词（实测: 从 /services?q=gh-pool 点侧栏去 /ops, 地址变成
- * /ops?q=gh-pool, 而运维页根本没有列表 —— 这个 q 是纯噪声, 还会污染复制出去的地址）。
- */
-export function useRoute(): {
-  tab: RouteState['tab'];
-  q: string;
-  navigate: (next: Partial<RouteState>, opts?: { replace?: boolean }) => void;
-} {
-  const [state, setState] = useState<RouteState>(() =>
-    parseLocation(window.location.pathname, window.location.search),
-  );
-
-  // 未知路径 (/nope): 页面已经兜底成总览了, 但地址栏还写着 /nope。
-  // 不改写的话, 用户看到的是一个「地址叫 /nope 的总览页」, 复制出去、刷新、
-  // 再打开都还是它 —— 于是 /nope 看起来像个真页面。用 replace 改写, 不新增历史,
-  // 否则后退键会先退回 /nope 再又被改写回来, 卡在同一个地方出不去。
-  useEffect(() => {
-    if (state.canonical) return;
-    window.history.replaceState(null, '', buildHref(state.tab, state.q));
-    setState((prev) => ({ ...prev, canonical: true }));
-  }, [state.canonical, state.tab, state.q]);
-
-  // 前进/后退: 浏览器已经把地址改了, 这里只负责把 state 追平。
-  // 不监听 hashchange —— 本面板不用哈希路由。
-  useEffect(() => {
-    const onPop = () => setState(parseLocation(window.location.pathname, window.location.search));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-
-  const navigate = useCallback((next: Partial<RouteState>, opts?: { replace?: boolean }) => {
-    setState((prev) => {
-      // 换页面时丢掉搜索词: 搜索词是「在某一屏的列表里找东西」, 带到另一屏要么
-      // 无效（总览/运维没有列表）, 要么变成莫名其妙的过滤（分组页只显示一个组）。
-      // 同一页面内改搜索词当然要保留。
-      const switching = next.tab !== undefined && next.tab !== prev.tab;
-      const merged: RouteState = {
-        tab: next.tab ?? prev.tab,
-        q: switching ? (next.q ?? '') : (next.q ?? prev.q),
-        canonical: true,
-      };
-      const href = buildHref(merged.tab, merged.q);
-      // 地址没变就别写历史: 重复点同一个侧栏项不该产生一堆后退步骤。
-      if (href !== window.location.pathname + window.location.search) {
-        const fn = opts?.replace ? 'replaceState' : 'pushState';
-        window.history[fn](null, '', href);
-      }
-      return merged;
-    });
-  }, []);
-
-  return { tab: state.tab, q: state.q, navigate };
+export function parsePath(pathname: string): Parsed {
+  const segs = pathname.split('/').filter(Boolean).map(dec);
+  const [a, b, c] = segs;
+  const exact = (route: Route, len: number): Parsed => ({ route, canonical: segs.length === len });
+  switch (a) {
+    case undefined:
+      return { route: OVERVIEW, canonical: false };
+    case 'overview':
+      return exact(OVERVIEW, 1);
+    case 'services': {
+      if (b === undefined) return exact({ page: 'services' }, 1);
+      if (b === 'new' && c === undefined) return exact({ page: 'service-new' }, 2);
+      const tab = oneOf(SERVICE_TABS, c);
+      return { route: { page: 'service', name: b, tab: tab ?? 'overview' }, canonical: tab !== undefined && segs.length === 3 };
+    }
+    case 'groups':
+      if (b === undefined) return exact({ page: 'groups' }, 1);
+      if (b === 'new' && c === undefined) return exact({ page: 'group-new' }, 2);
+      if (c === 'edit') return exact({ page: 'group-edit', name: b }, 3);
+      return { route: { page: 'group', name: b }, canonical: segs.length === 2 };
+    case 'monitor': {
+      const tab = oneOf(MONITOR_TABS, b);
+      return { route: { page: 'monitor', tab: tab ?? 'resources' }, canonical: tab !== undefined && segs.length === 2 };
+    }
+    case 'resources':
+      return { route: { page: 'monitor', tab: 'resources' }, canonical: false };
+    case 'ops':
+      return { route: { page: 'monitor', tab: 'watchdog' }, canonical: false };
+    case 'events':
+      return exact({ page: 'events' }, 1);
+    case 'notifications':
+      return exact({ page: 'notifications' }, 1);
+    case 'autostart':
+      return exact({ page: 'autostart' }, 1);
+    case 'reminders':
+      if (b === undefined) return exact({ page: 'reminders' }, 1);
+      if (b === 'new') return exact({ page: 'reminder-new' }, 2);
+      if (c === 'edit') return exact({ page: 'reminder-edit', id: b }, 3);
+      return { route: { page: 'reminders' }, canonical: false };
+    case 'settings': {
+      const section = oneOf(SETTINGS_SECTIONS, b);
+      return { route: { page: 'settings', section: section ?? 'general' }, canonical: section !== undefined && segs.length === 2 };
+    }
+    default:
+      return { route: OVERVIEW, canonical: false };
+  }
 }
+
+const enc = encodeURIComponent;
+
+export function pathOf(route: Route): string {
+  switch (route.page) {
+    case 'overview':
+      return '/overview';
+    case 'services':
+      return '/services';
+    case 'service-new':
+      return '/services/new';
+    case 'service':
+      return `/services/${enc(route.name)}/${route.tab}`;
+    case 'groups':
+      return '/groups';
+    case 'group-new':
+      return '/groups/new';
+    case 'group':
+      return `/groups/${enc(route.name)}`;
+    case 'group-edit':
+      return `/groups/${enc(route.name)}/edit`;
+    case 'monitor':
+      return `/monitor/${route.tab}`;
+    case 'events':
+      return '/events';
+    case 'notifications':
+      return '/notifications';
+    case 'autostart':
+      return '/autostart';
+    case 'reminders':
+      return '/reminders';
+    case 'reminder-new':
+      return '/reminders/new';
+    case 'reminder-edit':
+      return `/reminders/${enc(route.id)}/edit`;
+    case 'settings':
+      return `/settings/${route.section}`;
+  }
+}
+
+export type Query = Record<string, string | number | undefined | null>;
+
+// Empty values are dropped so a cleared filter leaves a clean address
+export function href(route: Route, query?: Query): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query ?? {})) {
+    if (v === undefined || v === null || v === '') continue;
+    qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return pathOf(route) + (s ? `?${s}` : '');
+}
+
+export const serviceHref = (name: string, tab: ServiceTab = 'overview', query?: Query) =>
+  href({ page: 'service', name, tab }, query);
+export const groupHref = (name: string) => href({ page: 'group', name });

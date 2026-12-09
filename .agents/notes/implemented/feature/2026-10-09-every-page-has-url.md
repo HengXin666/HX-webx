@@ -26,18 +26,15 @@ Status: implemented
 
 ## Decision
 
-1. **页面状态改由地址派生**(`web/src/route.ts`)。新增 `PATH_OF` 映射表:
-   `/` 与 `/overview` → 总览, `/services` → 全部服务, `/groups` → 分组,
-   `/autostart` → 自启动, `/reminders` → 定时提醒, `/ops` → 运维。
-   内部 tab id 与对外路径名刻意解耦 —— 内部叫 `all`, 直接拿它当路径就会出现
-   `/all` 这种对外看不懂的地址。
+1. **页面状态改由地址派生**(`web/src/route.ts`)。路径表, 查询串里放什么, 未知路径怎么改写,
+   现由 `2026-12-10-web-platform-ia-and-data-layer.md` 持有(那里列全部路径)。
+   本篇只保留"每个页面都有地址"这条约束本身与组成员打开自己网页的决定。
 2. **路径式而非哈希式**。服务端 `server/src/index.ts` 已有 SPA fallback
    (非 `/api`、`/proxy` 的 GET 一律回 index.html), 路径式刷新即直达, 服务端
    零改动; 哈希式虽然不依赖服务端, 但地址里多一个 `#`, 且服务端日志看不到访问了
    哪一屏。实测六条路径全部 200。
-3. **搜索态进地址**(`?q=`)。只做页面级 URL 的话, "帮我看 gh-pool 那一项"这种诉求
-   仍然发不出去 —— 对方打开页面还得自己在几十张卡里找。弹窗/端口面板这类瞬时 UI
-   状态**不进**地址: 否则前进后退会变成"关一个弹窗"这种无意义步骤。
+3. **搜索态进地址**(`?q=`)。弹窗, 选中项, 二次确认也进地址, 这一条由
+   `2026-12-10-web-platform-ia-and-data-layer.md` 取代了本篇最初"弹窗不进地址"的做法。
 4. **侧栏项从 `<button>` 包成 `<a href>`**。中键新标签打开、右键复制链接地址、
    Ctrl+点击 —— 这些是浏览器给链接的既有能力, 用 button 全都没有。点击时拦截默认
    跳转做同页切换(不整页重载会把服务列表重新拉一遍), 修饰键不拦。
@@ -61,8 +58,7 @@ Status: implemented
 
 ## Consequences
 
-- `App.tsx` 里 `tab` / `filter` 不再是独立 state, 由 `useRoute()` 派生;
-  `setTab` / `setFilter` 变成对 `navigate()` 的薄包装, 其余调用点零改动。
+- 页面由 `web/src/router.tsx` 的 `useLocation()` 从地址派生, 没有独立的页面 state。
 - 服务端 `GroupMemberView` 多一个 `url` 字段(可选)。旧前端拿不到它时成员名退化
   成纯文本, 不会渲染一个点了没反应的按钮 —— 但**没有回退到"定位"语义**, 因为那正是
   被否决的旧行为。
