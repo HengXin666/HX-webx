@@ -158,6 +158,7 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
       last: autostart.getLast(),
       // 面板要能一眼看出"哪些组会在开机时被带起来"
       groups: groups.list().map((g) => ({ name: g.name, title: g.title, autostart: g.autostart, members: g.members })),
+      plan: autostart.currentPlan().items,
     });
   });
 

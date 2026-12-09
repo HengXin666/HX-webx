@@ -59,6 +59,16 @@ Status: implemented
    - `npm run build` 改为**纯 `vite build`**: 原先 `tsc -b && vite build`, 而 `tsc -b`
      会被上面那 54 条挡死, 让"构建坏了"这个假象成立。类型检查独立成门禁。
 
+## Current entry points
+
+- 现在链接的是 HX-UI 2.x 的发布产物: 从 `@hx/ui/ui/*`, `@hx/ui/data`, `@hx/ui/theme`, `@hx/ui/interactions` 引入,
+  样式是 `web/src/index.css` 里 `@import 'tailwindcss'` + `@import '@hx/ui/tailwind.css'` (它自带指向 dist 的 `@source`),
+  不再需要四层相对路径的 `@source` 与逐个登记的 iconify 图标; 图标改用 HX-UI 依赖的 lucide-react.
+- 2.x 自带 `.d.ts`, `npm --prefix web run typecheck` 改为 `tsc --noEmit`, 下文的过滤脚本已删除;
+  `tsconfig.json` 仍把 react 类型锁到本项目一份.
+- react / react-dom / sonner / lucide-react 在 `vite.config.ts` 里 `dedupe`, 后两者版本锁到 HX-UI 那份.
+- 信息架构与组件用法见 `2026-12-10-web-platform-ia-and-data-layer.md`.
+
 ## Consequences
 
 - 面板视觉与 gh-pool / ps-pool 同源; 改样式不必再翻几百行 CSS。

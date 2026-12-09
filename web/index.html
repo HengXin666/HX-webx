@@ -3,13 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="mask-icon" href="/favicon.svg" color="#8b5cf6" />
     <link rel="apple-touch-icon" href="/favicon.svg" />
-    <meta name="theme-color" content="#0b0e14" />
-    <meta name="description" content="HX-Webx —— 本地服务发现与注册中心: 一键注册 / 启动 / 停止 / 看日志 / 代理访问" />
-    <title>HX-Webx · 本地服务发现中心</title>
+    <meta name="description" content="HX-Webx: 本机服务部署与监控" />
+    <title>HX-Webx</title>
+    <script>
+      (()=>{try{var s=JSON.parse(localStorage.getItem("hx-theme")||"{}");var m=s.mode||"system";var d=m==="dark"||(m==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;e.classList.toggle("dark",d);e.dataset.theme=s.accent||"indigo";}catch(_){}})()
+    </script>
   </head>
   <body>
     <div id="root"></div>
