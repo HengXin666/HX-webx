@@ -8,6 +8,7 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "jsx": "react-jsx",
     "strict": true,
@@ -15,33 +16,13 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client"],
-    // ⚠️ 必须把 react 的类型锁到**本项目这一份**（2026-10-05 迁移 HX-UI 时加）。
-    // 原因: @hx/ui 是 file: 依赖, 它自带 node_modules/@types/react (v19);
-    // 而它 main 指向**原始 .tsx 源码**, 于是 tsc 会去类型检查库的源码,
-    // 库内部 import "react" 解析到**它自己那份**类型, 本项目解析到**另一份**。
-    // 两份 @types/react 是互不相关的类型 -> TS2322/TS2786 (Ref / VoidOrUndefinedOnly 判不同)。
-    // 用 paths 强制全局唯一解析, 而不是改库（库是共享资产, 不该为一个消费方改动）。
-    // 同样的坑 gh-pool 2026-09-27、ps-pool 2026-09-29 各踩过一次, 这是第三次 ——
-    // 按同一验收标准补上。
+    // @hx/ui ships its own @types/react; pin every react import to this project's copy so the two are one type
     "paths": {
-      "@hx/ui": ["../../../HXLoLis/components/HX-UI/src/index.ts"],
       "react": ["./node_modules/@types/react"],
       "react/*": ["./node_modules/@types/react/*"],
       "react-dom": ["./node_modules/@types/react-dom"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"]
     }
   },
-  // 只检查本项目源码。**不要把 HX-UI 的源码纳进来**。
-  //
-  // 为什么必须显式排除（2026-10-05，三个消费者都栽在同一个地方）:
-  //   `@hx/ui` 的 `main` 指向**原始 .tsx 源码**（不是编译产物, 也没有 .d.ts）,
-  //   于是 tsc 会一路钻进库内部去类型检查它。而库自己的 tsconfig 是
-  //   `strict: false`（见 HX-UI/tsconfig.json）, 消费方通常是 `strict: true` ——
-  //   同一份源码按更严的规则复检, 必然报一堆"库自己都不认为是错的"错误
-  //   （实测: 本项目 54 条, gh-pool 同样一批, 全是库内的隐式 any / 未用变量）。
-  //   这会**直接让 `npm run build` 失败**（它第一步就是 tsc）, 但 `vite build`
-  //   单独跑是好的 —— 所以症状容易被误读成"构建坏了"。
-  // 排除而不是放宽本项目规则: 本项目的严格度是对**自己代码**的要求, 不该放弃。
-  "include": ["src"],
-  "exclude": ["node_modules", "../../../HXLoLis/components/HX-UI"]
+  "include": ["src", "scripts"]
 }
