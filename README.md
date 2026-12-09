@@ -41,6 +41,37 @@ HX-Webx 是**单机本地服务部署监控平台**, 管的是 "这台机器上�
 
 前提是面板本身足够轻: 常驻在后台的东西不能比它管的服务还重
 
+## 截图
+
+真实运行中的面板, 这台机器上注册了 42 个服务
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/screens/overview-dark.webp" alt="总览: 需要处理的事, 运行状态, 服务组"></td>
+    <td width="50%"><img src="docs/assets/readme/screens/services-light.webp" alt="服务列表: 按状态筛选, 每张卡一个主操作"></td>
+  </tr>
+  <tr>
+    <td align="center">总览</td>
+    <td align="center">服务</td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/readme/screens/services_hark2api_overview-dark.webp" alt="服务详情: 访问地址, 部署信息, 状态"></td>
+    <td><img src="docs/assets/readme/screens/monitor_resources-dark.webp" alt="资源监控: CPU, 内存, 流量曲线与逐服务占用"></td>
+  </tr>
+  <tr>
+    <td align="center">服务详情 <code>/services/:name/overview</code></td>
+    <td align="center">资源监控</td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/readme/screens/autostart-light.webp" alt="自启动: 开机自启的服务组与上次编排报告"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center">自启动</td>
+    <td></td>
+  </tr>
+</table>
+
 ## 功能
 
 已可用的功能不带标记; 标 🚧 的是 [#2](https://github.com/HengXin666/HX-webx/issues/2) 与 [#3](https://github.com/HengXin666/HX-webx/issues/3) 正在做的这一版
