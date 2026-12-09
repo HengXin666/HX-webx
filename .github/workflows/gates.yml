@@ -53,6 +53,7 @@ jobs:
           npm run test:directurl
           npm run test:deploy
           npm run test:notify
+          npm run test:autostart
 
       - name: Agent Note gates
         run: npm run verify-notes

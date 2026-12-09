@@ -59,9 +59,21 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 - 记账只有一处: NotifyHub 为每个渠道的每个结果写一条事件, Watchdog.notify 只是 `hub.dispatch`。
 - 资源告警仍然只进事件流 (见 2026-10-27-resource-monitor.md 的否决); 提醒 (reminders) 仍直调 Notifier, 它们是用户亲手配置的、需要按钮与声音的通知, 不走路由。
 
+### 五、自启计划 + 开机报告 + 宿主层状态 (autostartPlan.ts, autostart.ts, hostAutostart.ts, routes/autostartPlan.ts)
+
+- 计划 `data/autostart-plan.json` 是有序的 `{kind: group|service, name, delayMs, waitReady, readyTimeoutMs}`。
+  `data/autostart.json` 已被"上次结果"占用, 所以计划另起一个文件。
+- **组上的 `autostart` 标记仍是"这个组自不自启"的唯一事实**: `reconcilePlan` 每次读时删掉标记为 false 的组项, 把标记为 true 但不在计划里的组追加到末尾。
+  这同时就是迁移, 对自己的输出再跑一遍不变。PUT 计划时反向写组标记, 两边不会分叉; 老客户端用 `POST /api/groups` 改标记照样生效。
+- 单个服务项走 `GroupControl.startGroup` 的一人组, 跳过 / 接管 / 自启自己的判据只有一处。
+- `waitReady` 只等本轮真正启动、但还没通过健康检查的成员; 超时记 `not_ready`, 后面的项照常继续 (失败不中断, 与组启动一致)。
+- 每次非延后的编排写一行 `data/ops/boots.jsonl` (保留最新 100 份), 有失败项时按路由发 `autostart.failed`。
+- `GET /api/autostart/host` 经宿主通道跑 `systemctl is-enabled docker` 与 `docker inspect` 读 restart policy, 60s 缓存, 只在有人问时跑。
+  `scripts/install-autostart.sh` 幂等地补齐这两项, 用 `docker update --restart`, 不重启容器。
+
 ## Consequences
 
-- 新的落盘文件: `data/notify.json`; 全是版本化的小文件, 读坏时回默认, 不影响启动。
+- 新的落盘文件: `data/notify.json`, `data/autostart-plan.json`, `data/ops/boots.jsonl`; 全是版本化的小文件, 读坏时回默认, 不影响启动。
 - 崩溃 (非正常退出) 时资源曲线最多丢 5 分钟, 正常停止不丢。
 - 超过保留期的事件与轮转日志会被删除, 这是有意的用户数据删除, 阈值可用环境变量放宽。
 - `env` 会原样出现在 `GET /api/services`; 真正的秘密仍应走凭据 (credentials.ts) 或服务自己的配置文件。
@@ -73,6 +85,10 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 - **通知做成每种服务一个内置渠道 (ntfy, Telegram, Gotify 各写一份)**: 体验更好填, 但三份代码三份维护; 通用 webhook + JSON 模板覆盖它们, 文档里给出模板。
 - **浏览器 Notification 当主通道**: 已被否决 (标签页关了就没了), 面板内通知中心只做"补看"。
 - **资源告警也走路由发桌面 / webhook**: 2026-10-27 已否决 (训练用户无视通知), 保持只进事件流, 现在它们出现在通知中心的未读里。
+- **自启计划完全取代组的 autostart 标记**: 更干净, 但老客户端 (AI 与旧面板) 用 `POST /api/groups` 写这个标记, 两个事实源会分叉。保留标记为唯一事实, 计划只管顺序与延时, 迁移因此天然幂等。
+- **单个服务的自启做成注册项字段 `autostart: true`**: 改动最小, 但无法表达与组之间的顺序和延时, 且注册项会开始知道编排的存在 (2026-09-15 的分层)。
+- **把计划写进 `data/autostart.json`**: 那个文件已经存放上次结果, 混写会让两种生命周期的数据互相覆盖。
+- **开机报告从事件流现算**: 不新增文件, 但一次编排横跨多条事件且与看护的事件交错, 重建"这一轮做了什么"要靠时间窗猜; 一份报告一行更直接。
 - **preStart 失败时也照常启动**: 少一个失败面, 但旧产物配新代码是最难查的状态; 不启动并把日志尾巴返回更诚实。
 - **重新部署先停再构建**: 实现更直, 但构建失败会让服务在没有新版本时也挂掉; 先构建只多占一次磁盘与 CPU。
 - **重新部署失败自动回滚到上一个 commit**: 需要记录与恢复工作区状态, 对有未提交改动的工作区有破坏性, 这次不做; 失败时旧实例还在, 用户自己决定。
