@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { DataTable, type ColumnDef } from '@hx/ui/data';
 import { Badge } from '@hx/ui/ui/badge';
+import { useNow } from '../../data/hooks';
+import { uptimeSec } from '../../data/snapshot';
 import { fmtDuration } from '../../domain/format';
 import { respawnView, runStateView } from '../../domain/runState';
 import { serviceHref } from '../../route';
@@ -11,6 +13,7 @@ import { ServiceIcon } from '../../ui/ServiceIcon';
 import { PrimaryAction, ServiceMenu } from './ServiceActions';
 
 export function ServiceTable({ rows }: { rows: ServiceView[] }) {
+  const now = useNow(10_000);
   const columns = useMemo<ColumnDef<ServiceView>[]>(
     () => [
       {
@@ -55,7 +58,7 @@ export function ServiceTable({ rows }: { rows: ServiceView[] }) {
           </div>
         ),
       },
-      { id: 'uptime', header: '已运行', enableSorting: false, cell: ({ row }) => <span className="tabular-nums text-muted-foreground">{row.original.run.state === 'running' ? fmtDuration(row.original.run.uptimeSec) : '—'}</span> },
+      { id: 'uptime', header: '已运行', enableSorting: false, cell: ({ row }) => <span className="tabular-nums text-muted-foreground">{row.original.run.state === 'running' ? fmtDuration(uptimeSec(row.original.run.startedAt, now)) : '—'}</span> },
       {
         id: 'actions',
         header: '',
@@ -68,7 +71,7 @@ export function ServiceTable({ rows }: { rows: ServiceView[] }) {
         ),
       },
     ],
-    [],
+    [now],
   );
   return (
     <DataTable

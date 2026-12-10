@@ -31,7 +31,7 @@ export function GroupCard({ group }: { group: ServiceGroupView }) {
               {st.text}
             </Badge>
             {group.autostart && (
-              <Link to={href({ page: 'autostart' })}>
+              <Link to={href({ page: 'autostart', tab: 'plan' })}>
                 <Badge variant="outline">开机自启</Badge>
               </Link>
             )}

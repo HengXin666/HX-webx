@@ -1,127 +1,180 @@
-// Autostart: how the panel itself boots, the per-group switch (its only home), a manual run and the last run's result
+// /autostart/:tab — will the panel come back after a reboot (host layer), what it starts then (plan), and what happened (boots)
+import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
 import { Badge } from '@hx/ui/ui/badge';
+import { Button } from '@hx/ui/ui/button';
 import { CopyField } from '@hx/ui/ui/copy-field';
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemMeta, ItemTitle, ItemTrigger } from '@hx/ui/ui/item';
-import { Switch } from '@hx/ui/ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '@hx/ui/ui/tabs';
 import { StatefulButton } from '@hx/ui/interactions';
-import { Play } from 'lucide-react';
-import { quiet, runAutostart, setGroupAutostart } from '../../data/actions';
-import { useAutostart, useCore } from '../../data/hooks';
-import { fmtTime } from '../../domain/format';
-import { groupHref, href } from '../../route';
-import { Link } from '../../router';
-import { EmptyState, LinkButton, MetaList, PageHeader, Section } from '../../ui/kit';
+import { CircleAlert, CircleCheck, Play, RefreshCw } from 'lucide-react';
+import { runAutostart } from '../../data/actions';
+import { useAutostartSummary, useCore } from '../../data/hooks';
+import { get } from '../../data/api';
+import { invalidate, useResource } from '../../data/store';
+import { fmtAgo, fmtTime } from '../../domain/format';
+import type { HostAutostartStatus } from '../../platformTypes';
+import { AUTOSTART_TABS, href, type AutostartTab } from '../../route';
+import { Link, navigate } from '../../router';
+import { MetaList, PageHeader, Section } from '../../ui/kit';
+import { BootsList } from './BootsTab';
+import { PlanEditor } from './PlanTab';
 
-const MODE_TEXT: Record<string, string> = {
-  'container-restart-policy': '容器 restart policy (Docker 开机自启时拉起面板)',
-  none: '未探测到自启机制 (面板在宿主直跑, 需自行交给 systemd 等)',
-};
+const LABEL: Record<AutostartTab, string> = { overview: '概览', plan: '启动计划', boots: '开机记录' };
+const INSTALL = 'cd <HX-webx 仓库目录> && ./scripts/install-autostart.sh';
 
-const ACTION_DOT = { started: 'success', stopped: 'muted', skipped: 'muted', failed: 'destructive' } as const;
-
-export function AutostartPage() {
-  const status = useAutostart();
-  const { groups } = useCore();
-  const st = status.data;
-  const last = st?.last ?? null;
-  const on = groups.filter((g) => g.autostart).length;
+export function AutostartPage({ tab }: { tab: AutostartTab }) {
   return (
     <>
       <PageHeader
         title="自启动"
-        description="面板被系统拉起后, 按顺序把开启了自启的服务组一并带起来; 已经在跑的成员会被跳过"
+        description="三层: 宿主开机拉起 Docker, Docker 拉起面板容器, 面板按计划拉起你的服务"
         actions={
           <StatefulButton size="sm" variant="outline" action={runAutostart} pendingLabel="编排中" successLabel="已执行">
-            <Play /> 现在跑一轮编排
+            <Play /> 现在跑一轮计划
           </StatefulButton>
         }
       />
-      {st && !st.enabled && (
-        <Alert variant="warning">
-          <AlertTitle>编排已关闭 (HX_WEBX_AUTOSTART=false)</AlertTitle>
-          <AlertDescription>整个实例都不再编排; 改这个开关需要改环境变量并重启容器</AlertDescription>
-        </Alert>
+      <Tabs value={tab} onValueChange={(v) => navigate(href({ page: 'autostart', tab: v as AutostartTab }))}>
+        <TabsList variant="line">
+          {AUTOSTART_TABS.map((t) => (
+            <TabsTrigger key={t} value={t}>
+              {LABEL[t]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {tab === 'overview' && <Overview />}
+      {tab === 'plan' && <PlanEditor />}
+      {tab === 'boots' && <BootsList />}
+    </>
+  );
+}
+
+function Check({ ok, children }: { ok: boolean | null; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      {ok === null ? (
+        <Badge variant="outline">未知</Badge>
+      ) : ok ? (
+        <CircleCheck className="size-4 text-success" />
+      ) : (
+        <CircleAlert className="size-4 text-destructive" />
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      {children}
+    </span>
+  );
+}
+
+// Forces a fresh probe (the server caches it for 60s), then lets the store refetch the cached answer
+async function recheck() {
+  await get('/api/autostart/host?refresh=1');
+  invalidate('autostartHost');
+}
+
+function Overview() {
+  // The host probe runs two host commands, so it is read once per visit and on demand, not polled
+  const host = useResource<HostAutostartStatus>('autostartHost', 300_000);
+  const summary = useAutostartSummary();
+  const { info } = useCore();
+  const h = host.data;
+  const policyOk = h?.container.restartPolicy ? ['always', 'unless-stopped'].includes(h.container.restartPolicy) : null;
+  const last = summary?.lastBoot;
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="flex min-w-0 flex-col gap-4">
+        {summary && !summary.enabled && (
+          <Alert variant="warning">
+            <AlertTitle>计划不会执行 (HX_WEBX_AUTOSTART=false)</AlertTitle>
+            <AlertDescription>面板起来后不跑自启计划; 要改需改 docker-compose.yml 里的环境变量并重建容器</AlertDescription>
+          </Alert>
+        )}
         <Section
-          title="开机自启的服务组"
-          description="开关立即生效并落盘; 关掉只是不再自动拉起, 不会停已经在跑的服务"
-          action={<Badge variant="outline">{on} / {groups.length} 组已开启</Badge>}
+          title="重启后面板会回来吗"
+          description={h ? `检查于 ${fmtAgo(h.checkedAt)}` : '经宿主通道读 systemctl 与 docker inspect'}
+          action={
+            <>
+              {h && (
+                <Badge variant="outline" dot={h.ready ? 'success' : 'warning'}>
+                  {h.ready ? '已就绪' : '还没就绪'}
+                </Badge>
+              )}
+              <StatefulButton size="xs" variant="ghost" action={recheck} pendingLabel="检查中">
+                <RefreshCw /> 重新检查
+              </StatefulButton>
+            </>
+          }
         >
-          {groups.length === 0 ? (
-            <EmptyState compact title="还没有服务组" description="先在「部署」里把要一起起停的服务编成一组" action={<LinkButton to={href({ page: 'group-new' })} size="xs">新建服务组</LinkButton>} />
+          {host.error && !h ? (
+            <Alert variant="destructive">
+              <AlertDescription>{host.error}</AlertDescription>
+            </Alert>
           ) : (
-            <ItemGroup>
-              {groups.map((g) => (
-                <Item key={g.name} variant="outline" className="mb-1.5">
-                  <ItemMedia className="relative z-10">
-                    <Switch checked={g.autostart} onCheckedChange={(v) => quiet(setGroupAutostart(g, v))} aria-label={`${g.name} 开机自启`} />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>
-                      <ItemTrigger asChild>
-                        <Link to={groupHref(g.name)}>{g.title || g.name}</Link>
-                      </ItemTrigger>
-                    </ItemTitle>
-                    <ItemDescription className="font-mono">{g.members.length === 0 ? '没有成员' : g.members.join(' → ')}</ItemDescription>
-                  </ItemContent>
-                  <ItemMeta>
-                    <Badge variant="outline" dot={g.empty ? 'muted' : g.healthy ? 'success' : g.runningCount > 0 ? 'warning' : 'muted'}>
-                      {g.empty ? '空组' : `${g.onlineCount}/${g.total} 在线`}
-                    </Badge>
-                  </ItemMeta>
-                </Item>
-              ))}
-            </ItemGroup>
-          )}
-        </Section>
-        <div className="flex min-w-0 flex-col gap-4">
-          <Section title="面板自身怎么被拉起">
             <MetaList
               rows={[
-                ['方式', MODE_TEXT[st?.mode ?? 'none'] ?? st?.mode ?? '—'],
-                ['详情', st?.detail ?? '—'],
-                ['编排开关', st?.enabled ? '已启用' : '已关闭'],
+                ['运行方式', h ? (h.inContainer ? '容器内 (推荐)' : '宿主直跑') : '—'],
+                ['Docker 开机自启', h ? <Check ok={h.docker.enabled === 'unknown' ? null : h.docker.enabled === 'enabled'}>{h.docker.detail}</Check> : '—'],
+                ['容器 restart policy', h ? <Check ok={policyOk}>{h.container.detail}</Check> : '—'],
+                ['面板执行计划', h ? <Check ok={h.panelAutostart}>{h.panelAutostart ? 'HX_WEBX_AUTOSTART 开启' : 'HX_WEBX_AUTOSTART=false'}</Check> : '—'],
+                ['面板自身', info ? `${info.autostartMode} · ${info.autostartDetail}` : '—'],
               ]}
             />
-            <p className="mt-2 text-xs text-muted-foreground">这一层由 Docker/compose 决定; 它没配好, 上面开了也不会发生. 核对命令:</p>
-            <CopyField className="mt-1.5" size="sm" variant="muted" value={"docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hx-webx"} />
-          </Section>
-          <Section title="上次编排">
-            {!last ? (
-              <p className="text-sm text-muted-foreground">本进程启动以来还没有跑过编排</p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <p className="text-xs text-muted-foreground">
-                  {fmtTime(last.at)} · {last.trigger === 'boot' ? '面板启动时' : '手动触发'}
-                  {last.note ? ` · ${last.note}` : ''}
-                  {last.deferred ? ' (宽限期内延后)' : ''}
-                </p>
-                {last.items.length === 0 && <p className="text-sm text-muted-foreground">这一轮没有任何组需要拉起</p>}
-                {last.items.map((g) => (
-                  <div key={g.name}>
-                    <div className="mb-1 text-sm font-medium">{g.summary}</div>
-                    <ItemGroup size="sm">
-                      {g.items.map((i) => (
-                        <Item key={i.name}>
-                          <ItemMeta className="w-36 shrink-0 truncate font-mono">{i.name}</ItemMeta>
-                          <Badge variant="outline" dot={ACTION_DOT[i.action]}>
-                            {i.action}
-                          </Badge>
-                          <ItemContent>
-                            <ItemDescription lines={2}>{i.message}</ItemDescription>
-                          </ItemContent>
-                        </Item>
-                      ))}
-                    </ItemGroup>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Section>
-        </div>
+          )}
+          {h && h.hints.length > 0 && (
+            <ul className="mt-3 flex list-none flex-col gap-1 text-sm text-warning">
+              {h.hints.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          )}
+        </Section>
+        <Section title="一次性补齐宿主这两层" description="在宿主上跑一次仓库自带的脚本; 它不会重启容器, 重复跑也安全">
+          <ol className="mb-3 list-decimal pl-5 text-sm leading-relaxed text-muted-foreground">
+            <li>Docker 没开机自启时执行 systemctl enable docker (需要 sudo)</li>
+            <li>容器 restart policy 不是 always / unless-stopped 时执行 docker update --restart unless-stopped hx-webx</li>
+            <li>提示 HX_WEBX_AUTOSTART 的状态; 不改容器的环境变量</li>
+          </ol>
+          <CopyField size="sm" variant="muted" value={INSTALL} />
+          <p className="mt-2 text-xs text-muted-foreground">跑完回来点「重新检查」. 面板没法替你执行它: 这些操作需要宿主的 root 权限</p>
+        </Section>
       </div>
-    </>
+      <div className="flex min-w-0 flex-col gap-4">
+        <Section
+          title="启动计划"
+          action={
+            <Button size="xs" variant="outline" asChild>
+              <Link to={href({ page: 'autostart', tab: 'plan' })}>编辑</Link>
+            </Button>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            {summary ? (summary.planItems === 0 ? '计划是空的, 开机时不会拉起任何服务' : `开机后按顺序拉起 ${summary.planItems} 项 (服务组或单个服务)`) : '—'}
+          </p>
+        </Section>
+        <Section
+          title="上次编排"
+          action={
+            <Button size="xs" variant="ghost" asChild>
+              <Link to={href({ page: 'autostart', tab: 'boots' })}>全部记录</Link>
+            </Button>
+          }
+        >
+          {!last ? (
+            <p className="text-sm text-muted-foreground">还没有记录</p>
+          ) : (
+            <Link to={href({ page: 'autostart-boot', at: last.at })} className="flex flex-col gap-1 rounded-md p-1 hover:bg-accent/50">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <Badge variant="outline" dot={last.ok ? 'success' : 'destructive'}>
+                  {last.ok ? '全部成功' : '有失败'}
+                </Badge>
+                {last.trigger === 'boot' ? '面板启动时' : '手动触发'}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {fmtTime(last.at)} · 用时 {(last.durationMs / 1000).toFixed(1)}s{last.note ? ` · ${last.note}` : ''}
+              </span>
+            </Link>
+          )}
+        </Section>
+      </div>
+    </div>
   );
 }

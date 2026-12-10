@@ -6,13 +6,14 @@ import { Tabs, TabsList, TabsTrigger } from '@hx/ui/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@hx/ui/ui/toggle-group';
 import { useTheme, type ThemeAccent, type ThemeMode } from '@hx/ui/theme';
 import { LogOut } from 'lucide-react';
-import { useCore } from '../../data/hooks';
+import { useResource } from '../../data/store';
 import { IDLE_AFTER, IDLE_PERIOD } from '../../data/store';
 import { AI_PROMPT } from '../../domain/aiPrompt';
 import { fmtDuration, fmtTime } from '../../domain/format';
 import { href, SETTINGS_SECTIONS, type SettingsSection } from '../../route';
 import { navigate } from '../../router';
 import { ACCENTS, MODES } from '../../shell/ThemeMenu';
+import type { ServerInfo } from '../../types';
 import { MetaList, PageHeader, Section } from '../../ui/kit';
 import { CredentialsSection } from './CredentialsSection';
 
@@ -48,10 +49,10 @@ function General() {
       <Section title="刷新">
         <MetaList
           rows={[
-            ['节奏', '当前页需要的数据每 3s 刷新一次'],
+            ['节奏', '每 3s 问一次服务端快照; 没有变化时只回 304, 页面不重绘'],
             ['空闲', `${IDLE_AFTER / 1000}s 没有操作后放慢到每 ${IDLE_PERIOD / 1000}s`],
             ['后台', '标签页隐藏时完全暂停, 回到前台立即刷新'],
-            ['日志', '只在日志标签打开时拉取'],
+            ['按需', '日志, 看护明细, 资源, 事件与通知配置只在对应页面打开时拉取'],
           ]}
         />
       </Section>
@@ -60,7 +61,8 @@ function General() {
 }
 
 function About({ session, onLogout }: { session: { local: boolean; username: string | null }; onLogout: () => void }) {
-  const { info } = useCore();
+  // The full /api/info (host, data dir, exec reason) is read only while this section is open
+  const info = useResource<ServerInfo>('infoFull', 10_000).data;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Section title="服务端">

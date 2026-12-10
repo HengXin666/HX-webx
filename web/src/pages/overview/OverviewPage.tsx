@@ -4,13 +4,14 @@ import { Stat } from '../../ui/Stat';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
 import { Badge } from '@hx/ui/ui/badge';
 import { Button } from '@hx/ui/ui/button';
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemMeta, ItemTitle, ItemTrigger } from '@hx/ui/ui/item';
+import { Item, ItemContent, ItemGroup, ItemMeta, ItemTitle } from '@hx/ui/ui/item';
 import { Progress } from '@hx/ui/ui/progress';
 import { CircleAlert, CircleCheck, Plus, RefreshCw, TriangleAlert } from 'lucide-react';
 import { countByLevel } from '../../domain/attention';
 import { adoptable, breakdown, BUCKETS } from '../../domain/health';
 import { useAttention } from '../../data/hooks';
-import { groupHref, href, serviceHref } from '../../route';
+import { groupHref, href } from '../../route';
+import { AttentionList } from '../../ui/AttentionList';
 import { Link } from '../../router';
 import { EmptyState, LinkButton, Loading, PageHeader, Section } from '../../ui/kit';
 
@@ -42,7 +43,7 @@ export function OverviewPage() {
         {tone === 'success' ? <CircleCheck /> : tone === 'warning' ? <TriangleAlert /> : <CircleAlert />}
         <AlertTitle className="text-base">{headline}</AlertTitle>
         <AlertDescription>
-          {health.total} 个注册服务 · 看护纳管 {watchdog?.stats.watched ?? 0} 个 · 已自动重启 {watchdog?.stats.totalAutoRestarts ?? 0} 次 · {autostartGroups} 组开机自启
+          {health.total} 个注册服务 · 看护纳管 {watchdog?.watched ?? 0} 个 · 已自动重启 {watchdog?.totalAutoRestarts ?? 0} 次 · {autostartGroups} 组开机自启
         </AlertDescription>
       </Alert>
 
@@ -72,37 +73,7 @@ export function OverviewPage() {
             </div>
           }
         >
-          {attention.length === 0 ? (
-            <EmptyState compact tone="success" icon={<CircleCheck />} title="没有需要你处理的事" description="异常退出会被看护自动重启; 历史见事件页" />
-          ) : (
-            <ItemGroup>
-              {attention.map((item) => (
-                <Item key={item.id} variant="outline" className="mb-1.5 items-start">
-                  <ItemMedia className="pt-0.5">
-                    {item.level === 'error' ? <CircleAlert className="size-4 text-destructive" /> : <TriangleAlert className="size-4 text-warning" />}
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>
-                      <ItemTrigger asChild>
-                        <Link to={item.to}>{item.title}</Link>
-                      </ItemTrigger>
-                    </ItemTitle>
-                    <ItemDescription lines={2}>{item.detail}</ItemDescription>
-                  </ItemContent>
-                  <ItemActions reveal="always" className="relative z-10">
-                    {item.services?.length === 1 && (
-                      <LinkButton to={serviceHref(item.services[0]!, 'logs')} size="xs" variant="ghost">
-                        日志
-                      </LinkButton>
-                    )}
-                    <LinkButton to={item.to} size="xs" variant="outline">
-                      去处理
-                    </LinkButton>
-                  </ItemActions>
-                </Item>
-              ))}
-            </ItemGroup>
-          )}
+          <AttentionList items={attention} />
           {canAdopt.length > 0 && (
             <Alert variant="info" className="mt-3">
               <Plus />

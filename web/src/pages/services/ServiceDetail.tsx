@@ -11,7 +11,8 @@ import { ServiceIcon } from '../../ui/ServiceIcon';
 import { ServiceEventsTab } from './ServiceEventsTab';
 import { ServiceLogsTab } from './ServiceLogsTab';
 import { ServiceOverviewTab } from './ServiceOverviewTab';
-import { OpenButton, PrimaryAction, ServiceConfirm, ServiceMenu } from './ServiceActions';
+import { DeployResult } from './DeployResult';
+import { OpenButton, PrimaryAction, RedeployButton, ServiceConfirm, ServiceMenu } from './ServiceActions';
 import { RegisterForm } from './RegisterForm';
 
 const ServiceResourcesTab = lazy(() => import('./ServiceResourcesTab'));
@@ -48,10 +49,12 @@ export function ServiceDetail({ name, tab }: { name: string; tab: ServiceTab }) 
         </div>
         <div className="flex items-center gap-1.5">
           <PrimaryAction svc={svc} />
+          <RedeployButton svc={svc} />
           <OpenButton svc={svc} />
           <ServiceMenu svc={svc} />
         </div>
       </div>
+      <DeployResult name={svc.name} />
       <Tabs value={tab} onValueChange={(v) => navigate(serviceHref(svc.name, v as ServiceTab))}>
         <TabsList variant="line">
           {SERVICE_TABS.map((t) => (

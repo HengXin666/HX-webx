@@ -11,33 +11,43 @@ import {
   DropdownMenuTrigger,
 } from '@hx/ui/ui/dropdown-menu';
 import { StatefulButton } from '@hx/ui/interactions';
-import { Copy, Ellipsis, ExternalLink, FileText, Pencil, Play, Route as RouteIcon, Square, Trash2, Unplug, Zap } from 'lucide-react';
+import { Switch } from '@hx/ui/ui/switch';
+import { Copy, Ellipsis, ExternalLink, FileText, Pencil, Play, Rocket, Route as RouteIcon, Square, Trash2, Unplug, Zap } from 'lucide-react';
 import { copyText, killService, startService, stopService, terminateService, unregisterService } from '../../data/actions';
 import { useCore } from '../../data/hooks';
+import { redeployService } from '../../data/platformActions';
 import { proxyUrl, serviceDirectUrl } from '../../directUrl';
 import { serviceHref } from '../../route';
-import { navigate, useQuery } from '../../router';
+import { navigate, setQuery, useQuery } from '../../router';
 import type { ServiceView } from '../../types';
 import { Hint } from '../../ui/kit';
 
-export type ConfirmAction = 'stop' | 'terminate' | 'kill' | 'remove';
+export type ConfirmAction = 'stop' | 'terminate' | 'kill' | 'remove' | 'redeploy';
 
 const CONFIRM: Record<ConfirmAction, { title: string; description: string; label: string; destructive: boolean; run: (n: string) => Promise<unknown> }> = {
   stop: { title: '停止服务', description: '停止面板启动的进程组 (SIGTERM). 用户手动停止的服务看护不会回拉', label: '停止', destructive: false, run: stopService },
   terminate: { title: '优雅终止进程', description: '按端口反查进程并发送 SIGTERM; 不论是不是面板启动的. 注册项保留', label: '终止', destructive: true, run: terminateService },
   kill: { title: '强制杀死进程', description: '按端口反查进程并发送 SIGKILL, 进程没有机会清理. 注册项保留, 之后可再启动', label: '杀死', destructive: true, run: killService },
+  redeploy: {
+    title: '重新部署',
+    description: '先跑启动前构建 (preStart), 成功后再停止旧进程并启动新的; 构建失败时旧实例保持运行. 构建较长时这里会一直等到它结束',
+    label: '重新部署',
+    destructive: false,
+    run: (n) => redeployService(n, new URLSearchParams(window.location.search).get('pull') === '1'),
+  },
   remove: { title: '移除注册', description: '只从注册表删除, 不杀进程; 它也会从所有服务组里消失', label: '移除', destructive: true, run: unregisterService },
 };
 
 export function useConfirm() {
   const [query, setQuery] = useQuery();
   const ask = (action: ConfirmAction, name: string) => setQuery({ confirm: action, target: name });
-  return { ask, action: query.get('confirm') as ConfirmAction | null, target: query.get('target'), close: () => setQuery({ confirm: undefined, target: undefined }, { replace: true }) };
+  const close = () => setQuery({ confirm: undefined, target: undefined, pull: undefined }, { replace: true });
+  return { ask, action: query.get('confirm') as ConfirmAction | null, target: query.get('target'), pull: query.get('pull') === '1', close };
 }
 
 // One dialog per page, driven by the query string
 export function ServiceConfirm() {
-  const { action, target, close } = useConfirm();
+  const { action, target, pull, close } = useConfirm();
   const spec = action ? CONFIRM[action] : undefined;
   if (!spec || !target) return null;
   return (
@@ -45,7 +55,22 @@ export function ServiceConfirm() {
       open
       onOpenChange={(o) => !o && close()}
       title={`${spec.title} · ${target}`}
-      description={spec.description}
+      description={
+        action === 'redeploy' ? (
+          <span className="flex flex-col gap-3">
+            <span>{spec.description}</span>
+            <label className="flex items-start gap-2.5 text-foreground">
+              <Switch className="mt-0.5" checked={pull} onCheckedChange={(v) => setQuery({ pull: v ? 1 : undefined }, { replace: true })} />
+              <span className="flex flex-col">
+                <span className="font-medium">先 git pull --ff-only</span>
+                <span className="text-xs text-muted-foreground">拉取项目路径的最新提交; 有本地改动或已分叉时这一步失败, 不会改动任何东西</span>
+              </span>
+            </label>
+          </span>
+        ) : (
+          spec.description
+        )
+      }
       confirmLabel={spec.label}
       tone={spec.destructive ? 'destructive' : 'default'}
       confirmText={action === 'remove' ? target : undefined}
@@ -103,6 +128,9 @@ export function ServiceMenu({ svc, size = 'icon-sm' }: { svc: ServiceView; size?
         <DropdownMenuItem onSelect={() => navigate(serviceHref(svc.name, 'config'))}>
           <Pencil /> 编辑注册项
         </DropdownMenuItem>
+        <DropdownMenuItem disabled={!canRedeploy(svc)} onSelect={() => ask('redeploy', svc.name)}>
+          <Rocket /> 重新部署…
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void copyText(direct, '直连地址')}>
           <Copy /> 复制直连地址
@@ -132,5 +160,20 @@ export function OpenButton({ svc, size = 'sm' }: { svc: ServiceView; size?: 'sm'
         <ExternalLink /> 打开
       </a>
     </Button>
+  );
+}
+
+// The server refuses a redeploy without both a workdir and a start command
+export const canRedeploy = (svc: ServiceView) => Boolean(svc.workdir?.trim() && svc.startCommand?.trim());
+
+export function RedeployButton({ svc }: { svc: ServiceView }) {
+  const { ask } = useConfirm();
+  if (!canRedeploy(svc)) return null;
+  return (
+    <Hint text="构建 (preStart) 成功后再重启; 可选先 git pull">
+      <Button size="sm" variant="outline" onClick={() => ask('redeploy', svc.name)}>
+        <Rocket /> 重新部署
+      </Button>
+    </Hint>
   );
 }

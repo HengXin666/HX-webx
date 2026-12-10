@@ -2,6 +2,15 @@
 @import '@hx/ui/tailwind.css';
 @import '@hx/ui/fonts.css';
 
+/* The library mono stack goes straight from Latin mono faces to the generic monospace, whose CJK glyphs are serif on most
+   systems; listing CJK sans faces before the generic family keeps names, paths and commands in a sans face */
+@theme inline {
+  --font-mono:
+    'Geist Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono',
+    'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    'Source Han Sans SC', 'WenQuanYi Micro Hei', monospace;
+}
+
 /* The default primary is near-black; buttons, switches and the sidebar take the accent instead */
 :root,
 .dark {

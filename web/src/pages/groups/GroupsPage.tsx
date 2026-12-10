@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { Badge } from '@hx/ui/ui/badge';
 import { Input } from '@hx/ui/ui/input';
 import { Plus, Search } from 'lucide-react';
-import { useCore } from '../../data/hooks';
+import { useGroupsWithDecl } from '../../data/hooks';
 import { groupHref, href } from '../../route';
 import { navigate, useQuery } from '../../router';
 import { EmptyState, LinkButton, Loading, MetaList, PageHeader, Section } from '../../ui/kit';
@@ -13,7 +13,7 @@ import { GroupForm } from './GroupForm';
 import { GroupMembers } from './GroupMembers';
 
 export function GroupsPage({ creating }: { creating: boolean }) {
-  const { groups, services, loading } = useCore();
+  const { groups, services, loading } = useGroupsWithDecl();
   const [query, setQuery] = useQuery();
   const q = (query.get('q') ?? '').trim().toLowerCase();
   const shown = useMemo(
@@ -63,7 +63,7 @@ export function GroupsPage({ creating }: { creating: boolean }) {
 }
 
 export function GroupDetail({ name, editing }: { name: string; editing: boolean }) {
-  const { groups, services, loading } = useCore();
+  const { groups, services, loading, declLoaded } = useGroupsWithDecl();
   const group = groups.find((g) => g.name === name);
   if (loading) return <Loading rows={2} />;
   if (!group) {
@@ -97,17 +97,18 @@ export function GroupDetail({ name, editing }: { name: string; editing: boolean 
                 '开机自启',
                 <span className="flex items-center gap-2">
                   {group.autostart ? '已开启' : '未开启'}
-                  <LinkButton to={href({ page: 'autostart' })} size="xs" variant="ghost">
+                  <LinkButton to={href({ page: 'autostart', tab: 'plan' })} size="xs" variant="ghost">
                     设置
                   </LinkButton>
                 </span>,
               ],
-              ['来源', group.source],
+              ['来源', group.source ?? '—'],
             ]}
           />
         </Section>
       </div>
-      {editing && <GroupForm group={group} services={services} onClose={() => navigate(groupHref(group.name))} />}
+      {editing && !declLoaded && <Loading rows={1} />}
+      {editing && declLoaded && <GroupForm group={group} services={services} onClose={() => navigate(groupHref(group.name))} />}
       <GroupConfirm />
     </>
   );
