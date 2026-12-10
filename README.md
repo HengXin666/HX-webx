@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>本地开发并行跑十几个项目, 端口互不打架, 也不用记端口</b><br>
+  <b>本地开发并行跑十几个项目, 各占各的高位端口, 不用记端口</b><br>
   <sub>Agent 把服务挂到高位端口上并注册一个名字, 你用名字找到它; 起停, 看护, 监控, 开机自启都在同一个面板里</sub>
 </p>
 
@@ -46,7 +46,7 @@ HX-Webx 管的就是这件事:
 
 ## 给 Agent 的三条命令
 
-面板默认在 `http://localhost:36000`, 脚本和 Agent 用宿主上的 `~/.hxwebx/agent-token` 认证
+面板在 Docker 部署时是 `http://localhost:36000`, 不用 Docker 直接跑时是 `http://localhost:3000`; 脚本和 Agent 用宿主上的 `~/.hxwebx/agent-token` 认证
 
 ```bash
 TOKEN=$(cat ~/.hxwebx/agent-token); H="Authorization: Bearer $TOKEN"
@@ -67,7 +67,7 @@ curl -s localhost:36000/proxy/my-api/
 | 说法                | 实际做的事                                                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | 端口避让            | `GET /api/ports/:port` 同时查注册表和宿主上监听该端口的进程, 返回 `used`, 占用的服务和进程; 面板里也有 `/monitor/ports` 可以手查   |
-| 临时挂载            | 注册时带 `ttlMs`, 距上次注册超过 TTL 自动下线, 同名再 POST 一次就续期; 不带或为 0 即长期                                           |
+| 临时挂载            | 注册时带 `ttlMs`, 距上次注册超过 TTL 自动移除注册项, 代理随之 404, 同名再 POST 一次就续期; 不带或为 0 即长期                       |
 | 长期托管            | 带 `workdir` + `startCommand` 的注册项能在面板上起停, 看日志, 崩溃自动拉起, 开机自启                                               |
 | 用名字访问          | `/proxy/<name>/...` 反代到注册的主机和端口, 支持 WebSocket; `GET /api/services` 列出全部服务和在线状态                             |
 | 让 Agent 知道这一切 | 面板 `设置 → AI 接入` (`/settings/ai`) 和服务页都能一键复制接入提示词; 完整契约在 [docs/AI-INTEGRATION.md](docs/AI-INTEGRATION.md) |
@@ -138,13 +138,13 @@ curl -s localhost:36000/proxy/my-api/
 ### 自启计划与开机报告
 
 - 服务组和单个服务都能进自启计划, 逐项配顺序, 延时, 是否等就绪
-- 每次开机生成一份报告, 逐项写 `started / skipped / failed / not_ready`; 已有人在跑的端口记为跳过, 不抢
+- 每次开机生成一份报告, 逐项写 `started / skipped / failed / partial / not_ready / missing`; 端口已被占时, 健康检查通过记跳过 (不抢), 不通记失败
 - 面板直接显示宿主层状态: Docker 是否 enabled, 容器 restart policy 对不对, 不对就给出修复脚本
 
 ### 低占用
 
 - 面板一次轮询只拉一个聚合快照 `GET /api/snapshot`, 带 ETag, 没变化回 304 无体; 标签页隐藏时暂停轮询
-- 看护巡检只做本地 PID 判定, 不发 HTTP; 停止态的服务不再探活; 资源采样只采托管且在跑的服务
+- 看护巡检只做本地 PID 判定, 不发 HTTP; 停止态的服务只做低频探测且不计失败; 资源采样只采托管且在跑的服务
 - 日志与事件按保留期清理; 实测数字见 [资源占用](#资源占用)
 
 ### 深链接
@@ -199,7 +199,7 @@ npm run setup && npm run build && npm start
 ```bash
 systemctl is-enabled docker                                       # 应为 enabled
 docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hx-webx    # 应为 unless-stopped
-curl -s localhost:36000/api/autostart/boots?limit=1 -H "Authorization: Bearer $(cat ~/.hxwebx/agent-token)"
+curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer $(cat ~/.hxwebx/agent-token)"
 ```
 
 面板的自启动视图里能看到计划, 每次开机的报告, 宿主层状态, 还能 "现在跑一轮" 验证配置, 不用重启容器
@@ -263,7 +263,7 @@ AI / 脚本 ──────── Bearer token ──> /api ─┤
 
 ## 已知限制
 
-- 端口不自动分配: 面板只回答 "这个端口空不空", 选哪个高位端口由 Agent 自己定
+- 端口不自动分配也不预留: 面板只回答 "这个端口此刻空不空", 选哪个高位端口由 Agent 自己定; 两个 Agent 恰好同时查同一个端口仍可能撞上, 各自选不同的高位区间就能避开
 - 面板内置的接入提示词只要求 "端口被占就换", 没写 "避开默认端口"; 想让 Agent 一开始就用高位端口, 在提示词后补一句
 - 面板拉起的进程与容器同属一个 cgroup, `docker restart` 会一起带走它们, 由自启计划重新拉起; 需要完全独立存活的服务仍应交给 systemd
 - 崩溃看护只接管面板启动过的服务; 终端里手起再注册进来的服务, 崩了不会被拉起
