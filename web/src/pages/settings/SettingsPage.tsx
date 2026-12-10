@@ -76,7 +76,6 @@ function About({ session, onLogout }: { session: { local: boolean; username: str
             ['启动/停止', info?.launchEnabled ? '可用' : '已禁用 (KILL_ENABLED=false)'],
             ['宿主', info ? `pid ${info.hostPid} · uid ${info.hostUid} · ${info.hostHome}` : '—'],
             ['数据目录', <span className="font-mono">{info?.dataDir ?? '—'}</span>],
-            ['自启方式', info ? `${info.autostartMode} · ${info.autostartDetail}` : '—'],
           ]}
         />
       </Section>

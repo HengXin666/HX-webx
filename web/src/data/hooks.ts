@@ -1,7 +1,7 @@
 // Typed subscriptions to the store keys the views share
 import { useEffect, useMemo, useState } from 'react';
 import { computeAttention } from '../domain/attention';
-import type { AutostartSummary, NotifyConfigView, NotifySummary, SnapshotServer, WatchdogSummary } from '../platformTypes';
+import type { NotifyConfigView, NotifySummary, SnapshotServer, WatchdogSummary } from '../platformTypes';
 import type { ReminderList, ServiceGroup, ServiceGroupView, ServiceView } from '../types';
 import { useResource } from './store';
 
@@ -53,7 +53,6 @@ export function useAttention() {
 }
 
 export const useNotifySummary = () => useResource<NotifySummary>('notifications', CORE_PERIOD).data ?? null;
-export const useAutostartSummary = () => useResource<AutostartSummary>('autostart', CORE_PERIOD).data ?? null;
 export const useReminders = (periodMs = 30_000) => useResource<ReminderList>('reminders', periodMs);
 
 // Groups with their description and source merged in from /api/groups, which the snapshot leaves out

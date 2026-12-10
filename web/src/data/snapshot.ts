@@ -3,7 +3,7 @@ import { serviceDirectUrl } from '../directUrl';
 import type { Snapshot, SnapshotGroup } from '../platformTypes';
 import type { GroupMemberView, ServiceGroupView, ServiceView } from '../types';
 
-export const CORE_KEYS = ['services', 'groups', 'info', 'watchdog', 'notifications', 'autostart'] as const;
+export const CORE_KEYS = ['services', 'groups', 'info', 'watchdog', 'notifications'] as const;
 export type CoreKey = (typeof CORE_KEYS)[number];
 
 function groupView(g: SnapshotGroup, byName: Map<string, ServiceView>): ServiceGroupView {
@@ -31,7 +31,6 @@ function groupView(g: SnapshotGroup, byName: Map<string, ServiceView>): ServiceG
     title: g.title,
     order: g.order,
     members: g.members,
-    autostart: g.autostart,
     membersView,
     total: g.total,
     onlineCount: g.onlineCount,
@@ -51,7 +50,6 @@ export function coreValues(s: Snapshot): Record<CoreKey, unknown> {
     info: s.server,
     watchdog: s.watchdog,
     notifications: s.notifications,
-    autostart: s.autostart,
   };
 }
 

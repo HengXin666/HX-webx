@@ -16,9 +16,6 @@ const URLS: Record<string, string> = {
   coverage: '/api/credentials/coverage',
   notifyConfig: '/api/notify/config',
   notifyCenter: '/api/notify/center?limit=200',
-  autostartPlan: '/api/autostart/plan',
-  autostartBoots: '/api/autostart/boots?limit=100',
-  autostartHost: '/api/autostart/host',
 };
 
 // Parametric keys: events?<qs>, logs/<name>?tail=N, resources/<name>, port/<n>

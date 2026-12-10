@@ -22,7 +22,7 @@ export const KINDS: { value: string; label: string }[] = [
   { value: 'service.circuit_open', label: '连崩熔断' },
   { value: 'service.auto_disabled', label: '看护自动停用' },
   { value: 'deploy.failed', label: '重新部署失败' },
-  { value: 'autostart.failed', label: '开机自启有失败' },
+  { value: 'boot.failed', label: '开机拉起常驻服务有失败' },
 ];
 
 const LEVELS: { value: NotifyLevel; label: string }[] = [

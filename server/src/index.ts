@@ -6,7 +6,6 @@ import morgan from 'morgan';
 import { Registry } from './registry.js';
 import { RuntimeStore } from './runtime.js';
 import { GroupStore } from './groups.js';
-import { Autostart } from './autostart.js';
 import { CHECK_COOLDOWN_MS, HealthMonitor, STOPPED_PROBE_MS } from './health.js';
 import { ServiceControl } from './serviceControl.js';
 import { GroupControl } from './groupControl.js';
@@ -33,13 +32,13 @@ import { SessionBroker } from './broker.js';
 import { ReminderEngine } from './reminders.js';
 import { NotifyHub } from './notifyHub.js';
 import { Redeployer } from './deploy.js';
-import { HostAutostartProbe } from './hostAutostart.js';
 import { buildSnapshot } from './snapshot.js';
 import { createSnapshotRouter } from './routes/snapshot.js';
 import { createNotifyRouter } from './routes/notify.js';
-import { createAutostartPlanRouter } from './routes/autostartPlan.js';
 import { createDeployRouter } from './routes/deploy.js';
 import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
+import { migrateDataDir } from './migrate.js';
+import { mkdirSync } from 'node:fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -53,6 +52,9 @@ const DATA_DIR = path.resolve(process.env.HX_WEBX_DATA_DIR ?? path.join(PROJECT_
 const webDist = path.resolve(PROJECT_ROOT, 'web/dist');
 const PANEL_FAVICON =
   [path.join(webDist, 'favicon.svg'), path.join(webDist, 'favicon.ico')].find((p) => existsSync(p)) ?? null;
+
+mkdirSync(DATA_DIR, { recursive: true });
+for (const line of migrateDataDir(DATA_DIR)) console.log(`[migrate] ${line}`);
 
 const registry = new Registry(DATA_DIR);
 const runtime = new RuntimeStore(DATA_DIR);
@@ -101,11 +103,11 @@ const broker = new SessionBroker();
 // 而不是把两者揉进一个文件（那会让"判定 / 动作 / 落盘 / 记账"四层重新混在一起）。
 const events = new EventStore(DATA_DIR);
 const notifier = new Notifier({ host: detectHostContext() });
-// Every routed alert (watchdog, autostart, redeploy) goes through the hub; reminders keep calling notifier directly
+// Every routed alert (watchdog, boot, redeploy) goes through the hub; reminders keep calling notifier directly
 const hub = new NotifyHub({ dataDir: DATA_DIR, notifier, events });
 const dispatch = (alert: Parameters<NotifyHub['dispatch']>[0]) => hub.dispatch(alert);
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
-const watchdog = new Watchdog({ registry, runtime, control, events, notifier, hub });
+const watchdog = new Watchdog({ registry, runtime, control, events, notifier, hub, health });
 const redeployer = new Redeployer({ control, events, notify: dispatch });
 control.setHooks(watchdog);
 // 组的批量启停是独立模块（见 groupControl.ts 文件头）：它只调 control 的公开方法，
@@ -140,16 +142,8 @@ const resources = new ResourceMonitor({
   },
 });
 
-// 服务组自启动编排：服务端被系统/容器拉起来之后，把标了 autostart 的组也带起来。
-// 它**不负责**让服务端自己开机自启（那是 compose restart policy / systemd 的事，
-// 见 autostart.ts 文件头）；这里只做"起来之后顺带拉服务"这一段。
 const bootedAt = Date.now();
 markStartedAt(bootedAt);
-const autostart = new Autostart({ groups, registry, groupControl, bootedAt, dataDir: DATA_DIR, events, notify: dispatch });
-const hostProbe = new HostAutostartProbe(control.host, {
-  panelAutostart: (process.env.HX_WEBX_AUTOSTART ?? '1') !== 'false',
-  containerName: process.env.HX_WEBX_CONTAINER_NAME ?? 'hx-webx',
-});
 
 const app = express();
 app.disable('x-powered-by');
@@ -182,28 +176,27 @@ app.use(createGuard({ auth, enabled: AUTH_ENABLED }));
 // ---- API ----
 app.use(
   '/api',
-  createApiRouter(registry, health, control, groups, autostart, {
+  createApiRouter(registry, health, control, groups, {
     killEnabled: KILL_ENABLED,
     dataDir: DATA_DIR,
     bootedAt,
   }),
 );
 
-// ---- 服务组 / 自启动 ----
-app.use('/api', createGroupRouter({ groups, registry, health, groupControl, autostart }));
+// ---- 服务组 ----
+app.use('/api', createGroupRouter({ groups, registry, health, groupControl }));
 
-// ---- 聚合快照 / 通知渠道与通知中心 / 自启计划 / 重新部署 ----
+// ---- 聚合快照 / 通知渠道与通知中心 / 重新部署 ----
 app.use(
   '/api',
   createSnapshotRouter(() =>
     buildSnapshot({
-      registry, health, groups, control, watchdog, hub, autostart,
+      registry, health, groups, control, watchdog, hub,
       version: '0.4.0', killEnabled: KILL_ENABLED, bootedAt, startedAt: bootedAt,
     }),
   ),
 );
 app.use('/api', createNotifyRouter(hub));
-app.use('/api', createAutostartPlanRouter({ autostart, groups, registry, hostProbe }));
 app.use('/api', createDeployRouter({ redeployer, registry, health }));
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
@@ -309,33 +302,6 @@ events.append({
   },
 });
 
-/**
- * 服务组自启动：**后台跑，不挡 listen**。
- *
- * 为什么不在 listen 之前 await：启动编排可能要花十几秒（等宿主开机流程 + 逐个等端口就绪），
- * 那期间面板会一直打不开 —— 而"看面板"正是用户遇到问题时第一件想做的事。
- * 所以面板先可用，自启在后台推进，结果写进 data/autostart.json 供面板读取。
- */
-function scheduleAutostart(): void {
-  if ((process.env.HX_WEBX_AUTOSTART ?? '1') === 'false') {
-    console.log('[autostart] 已关闭 (HX_WEBX_AUTOSTART=false)');
-    return;
-  }
-  const tick = async (): Promise<void> => {
-    const result = await autostart.run('boot');
-    if (result.deferred) {
-      if (autostart.shouldRetryBoot(result)) {
-        setTimeout(() => void tick(), 5000).unref();
-      } else {
-        console.warn(`[autostart] 放弃本轮自启: ${result.note ?? '宽限期内未能开始'}`);
-      }
-      return;
-    }
-    console.log(`[autostart] ${result.note ?? ''}`);
-  };
-  void tick();
-}
-
 // resources.json is written every few minutes, so a clean stop writes it once more before exiting
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
@@ -344,14 +310,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
-/********** 启动顺序（后面的都依赖前面的，别调换） **********
- * 1. 对账运行态（把已死的 PID 改判 failed）           —— 看护据此才知道"谁崩了"
- * 2. listen                                            —— 面板先可用
- * 3. 起崩溃看护（boot 巡检 + 5s 循环）
- * 4. 起服务组自启编排（后台推进）
- * 顺序的理由与 autostart 一样：重启那一刻最需要的是"看得到面板"，
- * 而不是等编排跑完才打开。看护先于自启编排，因为崩掉的服务比没起的服务更急。
- */
+// Order: reconcile run state, listen so the panel is usable first, then the watchdog (which owns the pinned boot pass) and the samplers
 app.listen(PORT, () => {
   console.log('──────────────────────────────────────────────');
   console.log(`  HX-Webx Registry 已启动`);
@@ -362,7 +321,6 @@ app.listen(PORT, () => {
   console.log(`  kill 功能: ${KILL_ENABLED ? '已启用' : '已禁用 (KILL_ENABLED=false)'}`);
   console.log(`  启动通道:  ${control.host.mode} — ${control.host.detail}`);
   if (!KILL_ENABLED) console.log('  注意: 启动/停止与 kill 共用 KILL_ENABLED, 当前一并禁用');
-  console.log(`  自启动:    ${autostart.mode} — ${autostart.detail}`);
   // ---- 认证状态 (用户 2026-10-05) ----
   if (AUTH_ENABLED) {
     console.log(`  认证:      已启用 — 用户 ${auth.username}, 会话 ${Math.round(auth.sessionTtlMs / 86400000)}d`);
@@ -384,8 +342,8 @@ app.listen(PORT, () => {
     console.log('  ******************************************************');
   }
   console.log('──────────────────────────────────────────────');
-  // 看护在 listen 之后起：面板先能用，再谈自愈
   const wd = watchdog.start();
+  console.log(`  常驻服务:  ${registry.list().filter((x) => x.pinned).map((x) => x.name).join(', ') || '无'}`);
   console.log(`  崩溃看护:  ${wd.enabled ? '已启用' : '已关闭'} — 巡检 ${WATCHDOG_INTERVAL_MS / 1000}s` +
     `, 纳管 ${wd.summary.watched} 个, 当前熔断 ${wd.summary.circuitOpen} 个, 已自动停用 ${wd.summary.disabled} 个`);
   const notify = notifier.availability();
@@ -398,8 +356,6 @@ app.listen(PORT, () => {
     `  资源监控:  ${res1.enabled ? '已启用' : '已关闭 (HX_WEBX_RESOURCES=false)'}` +
       `, 采样 ${RESOURCE_SAMPLE_MS / 1000}s, 已有样本 ${res1.samples} 个`,
   );
-  // 自启在 listen 之后才开始（见 scheduleAutostart 的说明）
-  scheduleAutostart();
   // 提醒调度器：10s 一扫，把到期的提醒发出去。
   // 起在 listen 之后 —— 与看护同理，面板先能用再看"后台在忙什么"。
   reminders.start();

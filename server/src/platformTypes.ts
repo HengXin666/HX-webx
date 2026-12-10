@@ -1,6 +1,6 @@
 // Wire and on-disk shapes of the server platform features; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import type { OpsEvent, OpsEventLevel } from './events.js';
-import type { AutostartMode, GroupActionItem, RegisteredService, RunView } from './types.js';
+import type { RegisteredService, RunView } from './types.js';
 
 /** Optional deploy fields on a registry entry; absent means the built-in default */
 export interface DeployFields {
@@ -126,72 +126,6 @@ export interface NotifyCenterView {
   items: OpsEvent[];
 }
 
-export type AutostartItemKind = 'group' | 'service';
-
-export interface AutostartPlanItem {
-  kind: AutostartItemKind;
-  name: string;
-  /** Wait this long before the item starts */
-  delayMs: number;
-  /** Hold later items until every member answers its health check */
-  waitReady: boolean;
-  /** Upper bound for waitReady */
-  readyTimeoutMs: number;
-}
-
-/** data/autostart-plan.json */
-export interface AutostartPlan {
-  version: 1;
-  items: AutostartPlanItem[];
-}
-
-export type BootItemResult = 'started' | 'skipped' | 'failed' | 'partial' | 'not_ready' | 'missing';
-
-export interface BootReportItem {
-  kind: AutostartItemKind;
-  name: string;
-  result: BootItemResult;
-  startedAt: number;
-  durationMs: number;
-  delayMs: number;
-  /** null when waitReady is off */
-  ready: boolean | null;
-  message: string;
-  members: GroupActionItem[];
-}
-
-/** One line of data/ops/boots.jsonl */
-export interface BootReport {
-  at: number;
-  trigger: 'boot' | 'manual';
-  ok: boolean;
-  durationMs: number;
-  note: string;
-  items: BootReportItem[];
-}
-
-export interface BootReportSummary {
-  at: number;
-  trigger: 'boot' | 'manual';
-  ok: boolean;
-  durationMs: number;
-  note: string;
-}
-
-/** GET /api/autostart/host */
-export interface HostAutostartStatus {
-  inContainer: boolean;
-  /** systemctl is-enabled docker on the host, or unknown when it cannot be read */
-  docker: { enabled: 'enabled' | 'disabled' | 'unknown'; detail: string };
-  container: { name: string; restartPolicy: string | null; detail: string };
-  /** HX_WEBX_AUTOSTART is not false */
-  panelAutostart: boolean;
-  /** The panel will come back after reboot and run the plan */
-  ready: boolean;
-  hints: string[];
-  checkedAt: number;
-}
-
 /** One service row of the snapshot; volatile fields are left out so the ETag only moves on real change */
 export type SnapshotService = RegisteredService & {
   online: boolean;
@@ -205,7 +139,6 @@ export interface SnapshotGroup {
   title?: string;
   order: number;
   members: string[];
-  autostart: boolean;
   total: number;
   onlineCount: number;
   runningCount: number;
@@ -235,8 +168,6 @@ export interface SnapshotServer {
   execDetail: string;
   killEnabled: boolean;
   launchEnabled: boolean;
-  autostartMode: AutostartMode;
-  autostartDetail: string;
   serviceCount: number;
   groupCount: number;
 }
@@ -259,5 +190,4 @@ export interface Snapshot {
     totalAutoRestarts: number;
   };
   notifications: { unread: number; lastReadAt: number; quietNow: boolean };
-  autostart: { enabled: boolean; planItems: number; lastBoot: BootReportSummary | null };
 }

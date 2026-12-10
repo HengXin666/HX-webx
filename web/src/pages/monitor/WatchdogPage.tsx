@@ -8,7 +8,7 @@ import { Input } from '@hx/ui/ui/input';
 import { Switch } from '@hx/ui/ui/switch';
 import { StatefulButton } from '@hx/ui/interactions';
 import { Search } from 'lucide-react';
-import { quiet, runWatchdog, setWatchdog } from '../../data/actions';
+import { quiet, runWatchdog, setPinned } from '../../data/actions';
 import { CORE_PERIOD, useCore } from '../../data/hooks';
 import { useResource } from '../../data/store';
 import { fmtClock, fmtTime } from '../../domain/format';
@@ -69,12 +69,12 @@ export function WatchdogPage() {
         ),
       },
       {
-        id: 'enabled',
-        header: '看护',
+        id: 'pinned',
+        header: '常驻',
         enableSorting: false,
         cell: ({ row: { original: i } }) => (
           <span onClick={(e) => e.stopPropagation()}>
-            <Switch size="sm" checked={i.enabled} disabled={!i.managed || !i.configurable} onCheckedChange={(v) => quiet(setWatchdog(i.name, v))} aria-label={`${i.name} 的崩溃看护`} />
+            <Switch size="sm" checked={byName.get(i.name)?.pinned === true} onCheckedChange={(v) => quiet(setPinned(i.name, v))} aria-label={`${i.name} 常驻`} />
           </span>
         ),
       },

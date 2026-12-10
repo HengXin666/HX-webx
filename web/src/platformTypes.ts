@@ -1,5 +1,5 @@
-// Wire types of the snapshot, notification, autostart plan and redeploy endpoints, a front-end copy of server/src/platformTypes.ts
-import type { AutostartMode, GroupActionItem, OpsEvent, OpsEventLevel, RegisteredService, RunView } from './types';
+// Wire types of the snapshot, notification and redeploy endpoints, a front-end copy of server/src/platformTypes.ts
+import type { OpsEvent, OpsEventLevel, RegisteredService, RunView } from './types';
 
 export interface DeployFields {
   env?: Record<string, string>;
@@ -41,7 +41,6 @@ export interface SnapshotGroup {
   title?: string;
   order: number;
   members: string[];
-  autostart: boolean;
   total: number;
   onlineCount: number;
   runningCount: number;
@@ -59,8 +58,6 @@ export interface SnapshotServer {
   execDetail: string;
   killEnabled: boolean;
   launchEnabled: boolean;
-  autostartMode: AutostartMode;
-  autostartDetail: string;
   serviceCount: number;
   groupCount: number;
 }
@@ -82,20 +79,6 @@ export interface NotifySummary {
   quietNow: boolean;
 }
 
-export interface BootReportSummary {
-  at: number;
-  trigger: 'boot' | 'manual';
-  ok: boolean;
-  durationMs: number;
-  note: string;
-}
-
-export interface AutostartSummary {
-  enabled: boolean;
-  planItems: number;
-  lastBoot: BootReportSummary | null;
-}
-
 export interface Snapshot {
   version: 1;
   server: SnapshotServer;
@@ -104,7 +87,6 @@ export interface Snapshot {
   attention: { failed: number; degraded: number; offline: number; circuitOpen: number; autoDisabled: number; total: number };
   watchdog: WatchdogSummary;
   notifications: NotifySummary;
-  autostart: AutostartSummary;
 }
 
 export type NotifyLevel = OpsEventLevel;
@@ -182,45 +164,3 @@ export interface NotifyCenterView {
   items: OpsEvent[];
 }
 
-export type AutostartItemKind = 'group' | 'service';
-
-export interface AutostartPlanItem {
-  kind: AutostartItemKind;
-  name: string;
-  delayMs: number;
-  waitReady: boolean;
-  readyTimeoutMs: number;
-}
-
-export interface AutostartPlan {
-  version: 1;
-  items: AutostartPlanItem[];
-}
-
-export type BootItemResult = 'started' | 'skipped' | 'failed' | 'partial' | 'not_ready' | 'missing';
-
-export interface BootReportItem {
-  kind: AutostartItemKind;
-  name: string;
-  result: BootItemResult;
-  startedAt: number;
-  durationMs: number;
-  delayMs: number;
-  ready: boolean | null;
-  message: string;
-  members: GroupActionItem[];
-}
-
-export interface BootReport extends BootReportSummary {
-  items: BootReportItem[];
-}
-
-export interface HostAutostartStatus {
-  inContainer: boolean;
-  docker: { enabled: 'enabled' | 'disabled' | 'unknown'; detail: string };
-  container: { name: string; restartPolicy: string | null; detail: string };
-  panelAutostart: boolean;
-  ready: boolean;
-  hints: string[];
-  checkedAt: number;
-}

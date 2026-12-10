@@ -12,7 +12,7 @@ import { ServiceEventsTab } from './ServiceEventsTab';
 import { ServiceLogsTab } from './ServiceLogsTab';
 import { ServiceOverviewTab } from './ServiceOverviewTab';
 import { DeployResult } from './DeployResult';
-import { OpenButton, PrimaryAction, RedeployButton, ServiceConfirm, ServiceMenu } from './ServiceActions';
+import { OpenButton, PinSwitch, PrimaryAction, RedeployButton, ServiceConfirm, ServiceMenu } from './ServiceActions';
 import { RegisterForm } from './RegisterForm';
 
 const ServiceResourcesTab = lazy(() => import('./ServiceResourcesTab'));
@@ -43,11 +43,11 @@ export function ServiceDetail({ name, tab }: { name: string; tab: ServiceTab }) 
             <StatusBadge view={runStateView(svc)} live={svc.run.state === 'running'} />
             {rs && <StatusBadge view={rs} />}
             <Badge variant="secondary">{SOURCE_LABEL[svc.source]}</Badge>
-            {svc.critical && <Badge variant="secondary">基建</Badge>}
           </div>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">{svc.description || '没有描述'}</p>
         </div>
         <div className="flex items-center gap-1.5">
+          <PinSwitch svc={svc} />
           <PrimaryAction svc={svc} />
           <RedeployButton svc={svc} />
           <OpenButton svc={svc} />

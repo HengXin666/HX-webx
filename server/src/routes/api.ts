@@ -7,7 +7,6 @@ import { GroupStore } from '../groups.js';
 import { HealthMonitor } from '../health.js';
 import { ServiceControl, ServiceError } from '../serviceControl.js';
 import { findProcessOnPort } from '../processUtils.js';
-import type { Autostart } from '../autostart.js';
 import { DeployFieldError, parseDeployFields } from '../deployFields.js';
 import type {
   ApiResponse,
@@ -18,24 +17,6 @@ import type {
   ServiceView,
   UpdateServiceRequest,
 } from '../types.js';
-
-/**
- * 基建服务的默认名单（2026-10-05）。
- *
- * 为什么是硬编码名单而不是让人每次都记得传 `critical: true`：
- * 这个标记的**价值恰恰在没人想起它的时候** —— 服务是被看护自动拉起的，
- * 那一刻没有人在场去补一个字段。漏标一次，它就会在某个下午被自动停用然后躺平
- * （实测 hx-pxy 因此躺了一下午）。名单里的都是"别的业务挂在它上面"的基建，
- * 它们不在的时候依赖方不是降级，是彻底不可用。
- *
- * 仍然允许显式 `critical: false` 覆盖 —— 名单是默认值而非强制，
- * 用户想让某个服务走普通策略时不必改代码。
- */
-const CRITICAL_SERVICES = new Set(['hx-pxy', 'hxcp', 'hx-browser']);
-
-function isCriticalDefault(name: string): boolean {
-  return CRITICAL_SERVICES.has(name);
-}
 
 function ok<T>(res: Response, data: T): void {
   const body: ApiResponse<T> = { ok: true, data };
@@ -71,7 +52,7 @@ function failFromError(res: Response, err: unknown): void {
  *
  * 两个例外，缺省时**沿用原值**而不是回默认（`prev` 存在时）：
  *   · `source` —— 它是"谁注册的"这个历史事实，编辑配置不该把它改成 ai；
- *   · `critical` —— 基建标记丢了会让服务在某次编辑后静默失去"永不放弃"的保护。
+ *   · `pinned` —— 常驻开关只由用户显式改，编辑别的字段不能把它关掉。
  * 这两条都是"缺省 = 保留"，与其余字段的"缺省 = 清空"不同，属于有意为之。
  *
  * 校验失败抛 ServiceError(400)，由路由层统一转成响应 —— 不在两个路由里各写一遍
@@ -136,10 +117,7 @@ function buildServiceEntry(
     // 用户 2026-09-14: 卡片上要显示服务自己的图标。
     //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
     icon: body.icon?.trim() || undefined,
-    // 2026-10-05: 基建级服务 —— 连崩也不自动停用看护, 改为无限退避重试。
-    //   不传时按注册名自动识别（见 isCriticalDefault）; 已有注册项则沿用原值,
-    //   避免"编辑一次就掉了基建保护"。显式传 true/false 仍然以其为准。
-    critical: body.critical === true ? true : body.critical === false ? false : (prev?.critical ?? isCriticalDefault(name)),
+    pinned: typeof body.pinned === 'boolean' ? body.pinned : prev?.pinned,
     source,
     ttlMs,
     ...deploy,
@@ -151,7 +129,6 @@ function buildServiceEntry(
 export interface ApiOptions {
   killEnabled: boolean;
   dataDir: string;
-  /** 服务端进程启动时刻，与 autostart 的宽限期同源 */
   bootedAt: number;
 }
 
@@ -160,7 +137,6 @@ export function createApiRouter(
   health: HealthMonitor,
   control: ServiceControl,
   groups: GroupStore,
-  autostart: Autostart,
   opts: ApiOptions,
 ): Router {
   const router = Router();
@@ -299,6 +275,16 @@ export function createApiRouter(
     }
   });
 
+  /** Turns pinned on or off without resending the whole entry */
+  router.post('/services/:name/pin', (req: Request, res: Response) => {
+    const name = req.params.name as string;
+    const prev = registry.get(name);
+    if (!prev) return fail(res, 404, `服务不存在: ${name}`);
+    if (typeof req.body?.pinned !== 'boolean') return fail(res, 400, 'pinned 必须是布尔值');
+    const merged = registry.register({ ...prev, pinned: req.body.pinned });
+    ok(res, viewOf(merged, health.get(merged.name).online));
+  });
+
   /** 查看服务日志（用户 2026-09-14 新增）：面板托管的日志落盘在 data/logs/<name>.log */
   router.get('/services/:name/logs', (req: Request, res: Response) => {
     const name = req.params.name as string;
@@ -393,8 +379,6 @@ export function createApiRouter(
       apiPrefix: '/api',
       pid: process.pid,
       bootedAt: opts.bootedAt,
-      autostartMode: autostart.mode,
-      autostartDetail: autostart.detail,
     });
   });
 

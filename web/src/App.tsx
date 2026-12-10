@@ -13,8 +13,6 @@ import { AppShell } from './shell/AppShell';
 import { Loading } from './ui/kit';
 
 const ResourcesPage = lazy(() => import('./pages/monitor/ResourcesPage'));
-const AutostartPage = lazy(() => import('./pages/autostart/AutostartPage').then((m) => ({ default: m.AutostartPage })));
-const BootDetail = lazy(() => import('./pages/autostart/BootsTab').then((m) => ({ default: m.BootDetail })));
 const ChannelEditorPage = lazy(() => import('./pages/notifications/ChannelEditor').then((m) => ({ default: m.ChannelEditorPage })));
 const EventsPage = lazy(() => import('./pages/events/EventsPage').then((m) => ({ default: m.EventsPage })));
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
@@ -48,10 +46,6 @@ function Page({ route, session, onLogout }: { route: Route; session: { local: bo
       return <NotificationsPage tab={route.tab} />;
     case 'notify-channel':
       return <ChannelEditorPage key={route.id} id={route.id} />;
-    case 'autostart':
-      return <AutostartPage tab={route.tab} />;
-    case 'autostart-boot':
-      return <BootDetail at={route.at} />;
     case 'reminders':
     case 'reminder-new':
     case 'reminder-edit':

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+Archived: 2026-12-10
+
 ## Problem
 
 看护的终点是**自动停用**: 60s 内连崩 3 次 -> 熔断 30s -> 冷却后重试 -> 再连崩 ->

@@ -22,7 +22,7 @@ import {
 import { LogOut, Server } from 'lucide-react';
 import { countByLevel, watchdogAlertCount } from '../domain/attention';
 import { fmtDuration } from '../domain/format';
-import { useAttention, useAutostartSummary, useNotifySummary, useNow, useReminders } from '../data/hooks';
+import { useAttention, useNotifySummary, useNow, useReminders } from '../data/hooks';
 import { uptimeSec } from '../data/snapshot';
 import type { Route } from '../route';
 import { Link } from '../router';
@@ -47,23 +47,20 @@ export function AppShell({
   const { attention, services, info, error } = useAttention();
   const reminders = useReminders();
   const notify = useNotifySummary();
-  const autostart = useAutostartSummary();
   const now = useNow(30_000);
   const online = services.filter((s) => s.online).length;
 
   const badges = useMemo<Record<BadgeKey, ReactNode>>(() => {
     const c = countByLevel(attention);
     const wd = watchdogAlertCount(attention);
-    const auto = autostart?.planItems ?? 0;
     return {
       attention: c.error > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{c.error}</Badge> : null,
       services: services.length > 0 ? `${online}/${services.length}` : null,
       watchdog: wd > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{wd}</Badge> : null,
       unread: notify && notify.unread > 0 ? <Badge variant="secondary" className="h-5 px-1.5">{notify.unread > 99 ? '99+' : notify.unread}</Badge> : null,
-      autostart: auto > 0 ? auto : null,
       reminders: reminders.data?.items.length || null,
     };
-  }, [attention, services.length, online, reminders.data, notify, autostart]);
+  }, [attention, services.length, online, reminders.data, notify]);
 
   return (
     <SidebarProvider>

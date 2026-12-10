@@ -70,10 +70,9 @@ HX-Webx 最初只是一个注册中心: 服务由 AI 或人手工起好之后登
   `curl -s localhost:36000/api/info` 看 `execMode`。
 - 换机器或换宿主用户, 必须同步改 compose 里的 `HX_WEBX_HOST_UID/GID/HOME`,
   容器内 `getent passwd <uid>` 查不到属正常 —— 那是宿主的账号。
-- **容器重启会带走面板启动的进程**。它们虽然自成进程组, cgroup 仍在
-  `docker-<id>.scope` 里, `docker restart` 连同子进程一起清掉; 它不写
-  `registry.json`, 所以重启前需要自己记下发卡。彻底解决要把进程从容器 cgroup 里挪出去,
-  那是另一条决策, 这次没做。
+- 面板启动的进程经 `systemd-run --user --scope` 移出容器 cgroup, 容器重启不再带走它们;
+  nsenter 不带 `-p`, 所以记录的 pid 就是服务本体。决策见
+  .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
 - 服务被注销后如果进程还活着, 托管记录**故意保留**, 否则用户就再没有从面板停掉它的手段;
   只清理"进程已死"的记录 (注销时 + 每 15s 扫描)。
 - 没有命令白名单: 启动命令来自注册项, 而注册项由本机操作者自己写。

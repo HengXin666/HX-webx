@@ -31,9 +31,9 @@ export function ServiceCard({ svc }: { svc: ServiceView }) {
       <div className="flex min-h-5 flex-wrap items-center gap-1.5">
         <StatusBadge view={runStateView(svc)} live={svc.run.state === 'running'} />
         {rs && <StatusBadge view={rs} />}
-        {svc.critical && (
-          <Hint text="基建级服务: 连崩也不会自动停用看护, 改为退避重试直到回来">
-            <Badge variant="secondary">基建</Badge>
+        {svc.pinned && (
+          <Hint text="常驻: 面板开机时拉起, 崩溃后一直退避重试">
+            <Badge variant="secondary">常驻</Badge>
           </Hint>
         )}
         {svc.ttlMs > 0 && <Badge variant="secondary">TTL</Badge>}

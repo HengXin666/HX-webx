@@ -1,13 +1,13 @@
 /**
- * 服务组 API —— `/api/groups`（分组展示 + 一键启停）与 `/api/autostart`（自启动状态）。
+ * 服务组 API —— `/api/groups`（分组展示 + 一键启停）。
  *
  * 分层与 routes/api.ts 一致：这里只做 HTTP 语义（校验、状态码、视图组装），
- * 批量动作的业务逻辑在 groupControl.startGroup/stopGroup，自启编排在 autostart.ts。
+ * 批量动作的业务逻辑在 groupControl.startGroup/stopGroup。
  *
  * 两条边界（都写在决策记录里，别顺手放宽）：
  *  1. **写入时严格、读取时宽容**：POST /groups 时成员必须已注册（打错名字当场 400）；
  *     但组存下来之后成员被注销/TTL 到期，组不会报错 —— 视图里标成 missing，
- *     自启编排跳过它。理由：写的时候打错字是错误，跑的时候服务不在是常态。
+ *     理由：写的时候打错字是错误，跑的时候服务不在是常态。
  *  2. **组不落运行态**：组的"跑没跑"由成员聚合，见 groupControl.buildGroupView。
  */
 import { Router, type Request, type Response } from 'express';
@@ -15,7 +15,6 @@ import { GroupStore } from '../groups.js';
 import { Registry } from '../registry.js';
 import { HealthMonitor } from '../health.js';
 import type { GroupControl } from '../groupControl.js';
-import type { Autostart } from '../autostart.js';
 import type {
   ApiResponse,
   GroupRequest,
@@ -40,12 +39,10 @@ export interface GroupRouterDeps {
   health: HealthMonitor;
   /** 组的批量启停（组逻辑在 groupControl.ts，路由层不碰进程） */
   groupControl: GroupControl;
-  /** 自启动编排器；为 null 时 /autostart 如实报 unavailable（不会假装有） */
-  autostart: Autostart | null;
 }
 
 export function createGroupRouter(deps: GroupRouterDeps): Router {
-  const { groups, registry, health, groupControl, autostart } = deps;
+  const { groups, registry, health, groupControl } = deps;
   const router = Router();
 
   /** 已注册的成员服务对象（组里可能留着已注销的名字，这里过滤掉） */
@@ -106,7 +103,6 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
       description: body.description,
       order: Number.isFinite(Number(body.order)) ? Number(body.order) : 0,
       members: body.members.map((m) => String(m).trim().toLowerCase()).filter(Boolean),
-      autostart: Boolean(body.autostart),
       source: body.source === 'ai' || body.source === 'cli' ? body.source : 'manual',
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -126,7 +122,7 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
   router.post('/groups/:name/start', async (req: Request, res: Response) => {
     const g = groups.get(req.params.name as string);
     if (!g) return fail(res, 404, `服务组不存在: ${req.params.name}`);
-    const result = await groupControl.startGroup(g, { source: 'user' });
+    const result = await groupControl.startGroup(g);
     health.checkMany(memberServices(g.members)).catch(() => undefined);
     ok(res, result);
   });
@@ -137,35 +133,6 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
     if (!g) return fail(res, 404, `服务组不存在: ${req.params.name}`);
     const result = await groupControl.stopGroup(g);
     health.checkMany(memberServices(g.members)).catch(() => undefined);
-    ok(res, result);
-  });
-
-  /** 自启动状态：实现方式 + 上次编排结果（面板只读展示，不猜） */
-  router.get('/autostart', (_req: Request, res: Response) => {
-    if (!autostart) {
-      return ok(res, {
-        mode: 'none' as const,
-        detail: '自启动编排未启用',
-        enabled: false,
-        last: null,
-        groups: [],
-      });
-    }
-    ok(res, {
-      mode: autostart.mode,
-      detail: autostart.detail,
-      enabled: (process.env.HX_WEBX_AUTOSTART ?? '1') !== 'false',
-      last: autostart.getLast(),
-      // 面板要能一眼看出"哪些组会在开机时被带起来"
-      groups: groups.list().map((g) => ({ name: g.name, title: g.title, autostart: g.autostart, members: g.members })),
-      plan: autostart.currentPlan().items,
-    });
-  });
-
-  /** 手动跑一轮自启编排（"现在就把该起的按组起一遍"） */
-  router.post('/autostart/run', async (_req: Request, res: Response) => {
-    if (!autostart) return fail(res, 503, '自启动编排未启用');
-    const result = await autostart.run('manual');
     ok(res, result);
   });
 

@@ -14,7 +14,7 @@ export const AI_PROMPT = `【接入 HX-Webx 本地服务注册中心】
    停止用 POST /api/services/<name>/stop，看日志用 GET /api/services/<name>/logs?tail=200；
    不要自己另造一套启动逻辑。
 4b. 一个项目的前端+后端要一起起停时，用服务组：POST /api/groups 带上 members（顺序即启动顺序），
-   之后 POST /api/groups/<组名>/start | /stop 一键整组；勾 autostart=true 则服务端启动时自动拉起。
+   之后 POST /api/groups/<组名>/start | /stop 一键整组；要开机自动拉起就 POST /api/services/<名字>/pin {"pinned":true}。
 4c. 该注册的是「浏览器能打开的那个 HTTP 端口」——前端 dev server 的端口，不是后端 API 端口。
 4d. 崩溃自愈看护是自动的：面板启动过的服务异常退出会被自动拉起，1 分钟内连崩 3 次则熔断并停用看护。
    你要查"刚才出了什么事"用 GET /api/ops/events（可带 level/service/day 过滤），

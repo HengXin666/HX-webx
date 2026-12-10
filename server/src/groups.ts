@@ -1,5 +1,5 @@
 /**
- * 服务组存储 —— 「哪几个服务算一组、开机要不要一起起」。
+ * 服务组存储 —— 「哪几个服务算一组」。
  *
  * 为什么又是【独立一个文件 + 独立一份三态存储】（与 registry/runtime 并列）：
  * - `registry.json` 是服务【声明】，`runtime.json` 是运行态【派生】，
@@ -147,13 +147,13 @@ export function normalizeGroup(g: ServiceGroup): ServiceGroup {
     const n = typeof m === 'string' ? m.trim().toLowerCase() : '';
     if (n && !members.includes(n)) members.push(n);
   }
+  const { autostart: _legacy, ...rest } = g as ServiceGroup & { autostart?: unknown };
   return {
-    ...g,
+    ...rest,
     title: g.title?.trim() || undefined,
     description: g.description?.trim() || undefined,
     order: Number.isFinite(g.order) ? g.order : 0,
     members,
-    autostart: Boolean(g.autostart),
     source: g.source ?? 'manual',
   };
 }
