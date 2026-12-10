@@ -2,13 +2,11 @@
 // or StatefulButton can show them too; server messages are passed through unchanged
 import { toast } from 'sonner';
 import type {
-  AutostartRunResult,
   CredentialType,
   GroupActionItem,
   GroupActionResult,
   GroupRequest,
   LaunchResult,
-  OpsWatchdogItem,
   PortQueryResult,
   RegisterRequest,
   ReminderInput,
@@ -21,7 +19,7 @@ import { enc, get, send } from './api';
 import { invalidate } from './store';
 
 // One snapshot feeds every core key; the page extras that mirror the same state are refetched with it
-export const CORE = ['services', 'watchdogFull', 'groupDecls', 'autostartBoots', 'autostartPlan'];
+export const CORE = ['services', 'watchdogFull', 'groupDecls'];
 
 export async function run<T>(fn: () => Promise<T>, fail: string, keys: string[] = CORE): Promise<T> {
   try {
@@ -142,19 +140,11 @@ export const deleteGroup = (name: string) =>
     toast.info(`已删除服务组 ${name}`, { description: '成员进程未受影响' });
   }, '删除失败');
 
-export const runAutostart = () =>
+export const setPinned = (name: string, pinned: boolean) =>
   run(async () => {
-    const r = await send<AutostartRunResult>('POST', '/api/autostart/run', {});
-    const started = r.items.reduce((n, g) => n + g.items.filter((i) => i.action === 'started').length, 0);
-    toast.success('自启编排已执行', { description: `本轮启动 ${started} 个服务${r.note ? ` · ${r.note}` : ''}` });
-    return r;
-  }, '自启编排失败');
-
-export const setWatchdog = (name: string, enabled: boolean) =>
-  run(async () => {
-    await send<{ item: OpsWatchdogItem }>('POST', `/api/ops/watchdog/${enc(name)}`, { enabled });
-    toast.success(`${name}: 看护已${enabled ? '开启' : '关闭'}`);
-  }, '看护开关失败', [...CORE, 'events*']);
+    await send('POST', `/api/services/${enc(name)}/pin`, { pinned });
+    toast.success(pinned ? `${name} 已设为常驻` : `${name} 不再常驻`, { description: pinned ? '面板开机时会拉起它, 崩溃后一直退避重试' : '开机不再自动拉起; 崩溃重启照常' });
+  }, '常驻开关失败');
 
 export const runWatchdog = () =>
   run(async () => {

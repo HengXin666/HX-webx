@@ -17,7 +17,6 @@ import type {
   GroupActionItem,
   GroupActionResult,
   GroupMemberView,
-  RegisteredService,
   ServiceGroup,
   ServiceGroupView,
 } from './types.js';
@@ -96,109 +95,41 @@ export class GroupControl {
   }
 
   /**
-   * 服务是不是"面板自己"。自启动默认不碰它（见 autostart.ts 文件头第 1 条）：
-   * 让服务端 nsenter 去启动自己所在的容器，是把常驻服务绑在一个自指的循环上。
+   * Starts members in order, each waiting for its port. A member is skipped when it already runs:
+   * the real probe decides, because a view computed without one reads every live service as degraded
    */
-  isSelfService(svc: RegisteredService): boolean {
-    const explicit = (process.env.HX_WEBX_SELF_SERVICE ?? '').trim().toLowerCase();
-    if (explicit && explicit === svc.name.toLowerCase()) return true;
-    const wd = (svc.workdir ?? '').replace(/\\/g, '/').toLowerCase();
-    return wd.includes('/hx-webx') || wd.includes('hx-webx/');
-  }
-
-  /** 允许自启自己（默认关闭，只有服务端宿主直跑时才合理） */
-  /** 允许自启自己（默认关闭；见 autostart.ts 文件头第 1 条） */
-  static selfAutostartAllowed(): boolean {
-    return (process.env.HX_WEBX_AUTOSTART_SELF ?? '0') === '1';
-  }
-
-  /**
-   * 一键启动整组：**按 members 的顺序串行**，每个都等端口就绪再起下一个。
-   *
-   * 为什么串行而不并发：组存在的理由就是"前端依赖后端先起来"。
-   * 并发启动会把这个顺序抹掉，等于把组降级成"批量按钮"。
-   * 代价是整组耗时是各成员之和 —— 组通常只有两三个成员，这个代价买顺序很划算。
-   *
-   * 失败不中断后续成员：一个服务挂掉时，用户更需要看到"其余几个起来了、
-   * 哪一个为什么没起来"，而不是整组停在那里。
-   */
-  async startGroup(
-    group: ServiceGroup,
-    opts: { source?: 'user' | 'autostart' } = {},
-  ): Promise<GroupActionResult> {
+  async startGroup(group: ServiceGroup): Promise<GroupActionResult> {
     const items: GroupActionItem[] = [];
-    const autostart = opts.source === 'autostart';
-
     for (const name of group.members) {
       const svc = this.registry.get(name);
       if (!svc) {
         items.push({ name, ok: false, action: 'failed', message: '服务不存在（组里留着已注销的名字）' });
         continue;
       }
-      if (autostart && this.isSelfService(svc) && !GroupControl.selfAutostartAllowed()) {
-        items.push({
-          name, ok: true, action: 'skipped',
-          message: 'HX-Webx 自己由容器 restart policy 负责拉起，自启编排不碰它（要改设 HX_WEBX_AUTOSTART_SELF=1）',
-        });
+      const online = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 2000);
+      const run = this.svc.buildRunView(svc, online, { withLog: false });
+      if (run.state === 'running' || online) {
+        items.push({ name, ok: true, action: 'skipped', message: run.managed ? '已在运行' : `已在运行（端口 ${svc.port} 上不是面板启动的进程）` });
         continue;
       }
-      const run = this.svc.buildRunView(svc, false);
-      if (run.state === 'running') {
-        items.push({ name, ok: true, action: 'skipped', message: '已在运行' });
-        continue;
-      }
-      if (!run.canStart) {
-        // 「端口被占用」必须再分一层，否则最常见的场景会被误报成失败：
-        //  (a) 端口上有进程 + 健康检查通过 —— 服务**其实已经在跑**，只是不是面板起的。
-        //      宿主上这极其常见（用户在终端起的）。对用户来说它就是"已经在运行"，
-        //      报成失败会让整组看起来挂了一半，而实际上一键启动只差另一个成员。
-        //  (b) 端口被占 + 健康检查不通 —— 真的起不来，如实报失败并把占用者带出来。
-        const occupied = (run.startBlockedReason ?? '').includes('已被占用');
-        if (occupied) {
-          const healthy = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 2000);
-          if (healthy) {
-            items.push({
-              name,
-              ok: true,
-              action: 'skipped',
-              message: autostart
-                ? `已在运行（端口 ${svc.port} 上是别的进程且健康检查通过），自启动不接管`
-                : `已在运行（端口 ${svc.port} 上不是面板启动的进程，面板不接管）`,
-            });
-          } else {
-            items.push({ name, ok: false, action: 'failed', message: `${run.startBlockedReason}；且健康检查未通过` });
-          }
-          continue;
-        }
-        // 其余"不能启动"都是配置/环境问题（没配命令、通道不可用…）：
-        // 自启编排把它记成跳过（不是运行期故障），用户手动触发则如实报失败。
-        items.push({
-          name,
-          ok: autostart,
-          action: autostart ? 'skipped' : 'failed',
-          message: run.startBlockedReason ?? '不可启动',
-        });
+      if (!run.canStart && run.state !== 'degraded') {
+        items.push({ name, ok: false, action: 'failed', message: run.startBlockedReason ?? '不可启动' });
         continue;
       }
       try {
-        const r = await this.svc.start(svc, { via: autostart ? 'autostart' : 'panel' });
+        const r = await this.svc.start(svc, { via: 'panel' });
         items.push({
           name,
           ok: true,
           action: 'started',
-          message: r.online
-            ? `已启动 (PID ${r.pid}, ${r.readyMs ?? '?'}ms 就绪)`
-            : `已启动 (PID ${r.pid})，但端口未在宽限期内就绪`,
+          message: r.online ? `已启动 (PID ${r.pid}, ${r.readyMs ?? '?'}ms 就绪)` : `已启动 (PID ${r.pid})，但端口未在宽限期内就绪`,
           online: r.online,
           readyMs: r.readyMs,
         });
       } catch (err) {
-        // start() 的失败信息里常带多行日志尾巴，压成一行给组汇总用
-        const msg = (err as Error).message.split('\n')[0] ?? '启动失败';
-        items.push({ name, ok: false, action: 'failed', message: msg });
+        items.push({ name, ok: false, action: 'failed', message: (err as Error).message.split('\n')[0] ?? '启动失败' });
       }
     }
-
     return { name: group.name, ok: items.every((i) => i.ok), items, summary: summarize('启动', group.name, items) };
   }
 
@@ -216,7 +147,7 @@ export class GroupControl {
         items.push({ name, ok: false, action: 'failed', message: '服务不存在（组里留着已注销的名字）' });
         continue;
       }
-      const run = this.svc.buildRunView(svc, false);
+      const run = this.svc.buildRunView(svc, true, { withLog: false });
       if (!run.managed) {
         items.push({ name, ok: true, action: 'skipped', message: '不是面板启动的，组停止不碰它（要按端口清理用「杀死」）' });
         continue;
@@ -235,7 +166,6 @@ export class GroupControl {
     return { name: group.name, ok: items.every((i) => i.ok), items, summary: summarize('停止', group.name, items) };
   }
 
-  /** 读日志尾巴（前端「日志」弹窗） */
 }
 
 /**

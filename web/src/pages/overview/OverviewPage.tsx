@@ -23,7 +23,7 @@ export function OverviewPage() {
   const counts = countByLevel(attention);
   const health = useMemo(() => breakdown(services), [services]);
   const canAdopt = useMemo(() => adoptable(services), [services]);
-  const autostartGroups = groups.filter((g) => g.autostart).length;
+  const pinned = services.filter((s) => s.pinned).length;
 
   if (loading) return <Loading rows={4} />;
   if (error) return <EmptyState tone="destructive" title="无法连接 HX-Webx 服务端" description={error} action={<Button size="sm" variant="outline" onClick={refresh}>重试</Button>} />;
@@ -43,7 +43,7 @@ export function OverviewPage() {
         {tone === 'success' ? <CircleCheck /> : tone === 'warning' ? <TriangleAlert /> : <CircleAlert />}
         <AlertTitle className="text-base">{headline}</AlertTitle>
         <AlertDescription>
-          {health.total} 个注册服务 · 看护纳管 {watchdog?.watched ?? 0} 个 · 已自动重启 {watchdog?.totalAutoRestarts ?? 0} 次 · {autostartGroups} 组开机自启
+          {health.total} 个注册服务 · 看护纳管 {watchdog?.watched ?? 0} 个 · 已自动重启 {watchdog?.totalAutoRestarts ?? 0} 次 · {pinned} 个常驻
         </AlertDescription>
       </Alert>
 
@@ -105,7 +105,6 @@ export function OverviewPage() {
                       <ItemContent>
                         <ItemTitle>{g.title || g.name}</ItemTitle>
                       </ItemContent>
-                      {g.autostart && <Badge variant="secondary">自启</Badge>}
                       {failed > 0 && <Badge variant="destructive">{failed} 退出</Badge>}
                       <ItemMeta>
                         <Badge variant="outline" dot={dot}>

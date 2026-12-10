@@ -4,6 +4,8 @@ Status: implemented
 
 ## Problem
 
+自启动那一半已被 .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md 取代; 本篇只剩服务组仍有效。
+
 面板此前只有**单个服务**这一个粒度: 每张卡片管一个端口。但用户真正的工作单位是项目 ——
 一个项目通常是「前端 dev server + 后端 API」两个进程, 它们必须一起起、一起停,
 而且启动有顺序（前端代理后端）。要在面板上完成这件事, 此前只能逐个点两次「启动」,

@@ -40,7 +40,7 @@ export interface OpsRouterDeps {
 }
 
 export function createOpsRouter(deps: OpsRouterDeps): Router {
-  const { events, watchdog, notifier, registry } = deps;
+  const { events, watchdog, notifier } = deps;
   const router = Router();
 
   /**
@@ -98,22 +98,6 @@ export function createOpsRouter(deps: OpsRouterDeps): Router {
     });
   });
 
-  /** 开关某个服务的崩溃看护 */
-  router.post('/ops/watchdog/:name', (req: Request, res: Response) => {
-    const name = String(req.params.name);
-    const svc = registry.get(name);
-    if (!svc) return fail(res, 404, `服务不存在: ${name}`);
-    if (typeof req.body?.enabled !== 'boolean') return fail(res, 400, 'enabled 必须是布尔值');
-    try {
-      const item = watchdog.setEnabled(svc, req.body.enabled);
-      ok(res, { item, stats: summarizeWatchdog(watchdog.overview()) });
-    } catch (err) {
-      // 没托管记录 = 手起的服务，看护本来就管不到它（与「停止只停面板托管的」同一条边界）
-      return fail(res, 409, (err as Error).message);
-    }
-  });
-
-  /** 手动巡检一轮（"现在就看一遍有没有崩的"，不等到下一个 5s tick） */
   router.post('/ops/watchdog/tick', async (_req: Request, res: Response) => {
     const acted = await watchdog.tick('manual');
     ok(res, { acted, stats: summarizeWatchdog(watchdog.overview()) });

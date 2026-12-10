@@ -13,7 +13,7 @@ import {
 import { StatefulButton } from '@hx/ui/interactions';
 import { Switch } from '@hx/ui/ui/switch';
 import { Copy, Ellipsis, ExternalLink, FileText, Pencil, Play, Rocket, Route as RouteIcon, Square, Trash2, Unplug, Zap } from 'lucide-react';
-import { copyText, killService, startService, stopService, terminateService, unregisterService } from '../../data/actions';
+import { copyText, killService, quiet, setPinned, startService, stopService, terminateService, unregisterService } from '../../data/actions';
 import { useCore } from '../../data/hooks';
 import { redeployService } from '../../data/platformActions';
 import { proxyUrl, serviceDirectUrl } from '../../directUrl';
@@ -174,6 +174,18 @@ export function RedeployButton({ svc }: { svc: ServiceView }) {
       <Button size="sm" variant="outline" onClick={() => ask('redeploy', svc.name)}>
         <Rocket /> 重新部署
       </Button>
+    </Hint>
+  );
+}
+
+// Pinned: brought up when the panel boots and never given up after crashes
+export function PinSwitch({ svc }: { svc: ServiceView }) {
+  return (
+    <Hint text="常驻: 面板开机时拉起, 崩溃后一直退避重试, 永不放弃">
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Switch size="sm" checked={svc.pinned === true} onCheckedChange={(v) => quiet(setPinned(svc.name, v))} aria-label={`${svc.name} 常驻`} />
+        常驻
+      </label>
     </Hint>
   );
 }

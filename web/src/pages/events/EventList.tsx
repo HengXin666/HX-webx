@@ -18,7 +18,7 @@ export const CATEGORIES = [
   { key: 'watchdog', label: '看护' },
   { key: 'notify', label: '通知' },
   { key: 'resource', label: '资源' },
-  { key: 'autostart', label: '自启' },
+  { key: 'boot', label: '开机' },
   { key: 'deploy', label: '部署' },
   { key: 'server', label: '服务端' },
 ] as const;

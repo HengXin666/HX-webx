@@ -18,7 +18,7 @@ export interface RegisteredService extends DeployFields {
   createdAt: number;
   updatedAt: number;
   ttlMs: number;
-  critical?: boolean;
+  pinned?: boolean;
 }
 
 export type RunState = 'running' | 'stopped' | 'failed' | 'degraded';
@@ -96,7 +96,7 @@ export interface RegisterRequest {
   icon?: string;
   source?: Source;
   ttlMs?: number;
-  critical?: boolean;
+  pinned?: boolean;
   env?: DeployFieldsInput['env'];
   preStart?: DeployFieldsInput['preStart'];
   stopTimeoutMs?: DeployFieldsInput['stopTimeoutMs'];
@@ -135,8 +135,6 @@ export interface LogResult {
   content: string;
 }
 
-export type AutostartMode = 'container-restart-policy' | 'none';
-
 export interface ServerInfo {
   version: string;
   name: string;
@@ -158,8 +156,6 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
-  autostartMode: AutostartMode;
-  autostartDetail: string;
 }
 
 export interface ServiceGroup {
@@ -169,7 +165,6 @@ export interface ServiceGroup {
   order: number;
   // Member order is start order
   members: string[];
-  autostart: boolean;
   source: Source;
   createdAt: number;
   updatedAt: number;
@@ -211,7 +206,6 @@ export interface GroupRequest {
   description?: string;
   order?: number;
   members: string[];
-  autostart?: boolean;
   source?: Source;
 }
 
@@ -229,24 +223,6 @@ export interface GroupActionResult {
   ok: boolean;
   items: GroupActionItem[];
   summary: string;
-}
-
-export interface AutostartRunResult {
-  at: number;
-  trigger: 'boot' | 'manual';
-  mode: AutostartMode;
-  items: GroupActionResult[];
-  skippedGroups: string[];
-  deferred: boolean;
-  note?: string;
-}
-
-export interface AutostartStatus {
-  mode: AutostartMode;
-  detail: string;
-  enabled: boolean;
-  last: AutostartRunResult | null;
-  groups: { name: string; title?: string; autostart: boolean; members: string[] }[];
 }
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';

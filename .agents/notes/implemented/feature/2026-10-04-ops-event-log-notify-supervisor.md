@@ -123,9 +123,9 @@ Status: implemented
    并各累加 2 次崩溃计数 —— 而它们的日志里根本没有退出痕迹。原因是面板托管的进程与容器
    同属一个 cgroup，**容器重建会连带杀掉它们**，`reconcile()` 把这批死亡一律标成 `failed`
    并盖了新的 `exitAt`，看护于是把它当成服务自己崩了。三次部署就足以让好服务被误熔断。
-   **改法**：`ManagedRun.bootRecoveredAt` —— 启动对账发现的死亡走**独立分支**：
-   照常拉起（用户要的正是"停了也能自己回来"），但**不计入崩溃窗口**，
-   措辞也从"异常退出"改成"因服务端重启而消失，正在恢复拉起"。
+   **改法**：启动对账把这批死亡改判 `stopped`（不是 `failed`），看护不回拉也不记账；
+   该回来的服务由常驻 (pinned) 的开机拉起负责，进程本身也已移出容器 cgroup。
+   `bootRecoveredAt` 已删除，见 .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
    **同类坑还有两个**（同一处实现里的路径视角问题，都在部署时才暴露）：
    `DBUS_SESSION_BUS_ADDRESS` 里是宿主路径、容器内要套 `hostRoot`；
    而 `notify-send` 的**存在性判断**查 `/proc/1/root/usr/bin/notify-send`、
@@ -164,6 +164,8 @@ Status: implemented
 混进清单只会淹没真正需要处理的事。
 
 ### 七、无限重启事故：`bootRecoveredAt` 必须是一次性标记（实测最严重的一个）
+
+该字段已随常驻改造删除; 本节保留为"一次性标记必须清掉"的教训。
 
 上线后总览页显示 `qbittorrent` 已被自动重启 **26 次却从未熔断**。落盘证据：
 

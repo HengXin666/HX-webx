@@ -53,7 +53,7 @@ jobs:
           npm run test:directurl
           npm run test:deploy
           npm run test:notify
-          npm run test:autostart
+          npm run test:migrate
           npm run test:snapshot
 
       - name: Agent Note gates

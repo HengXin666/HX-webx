@@ -1,4 +1,4 @@
-// Unified event stream: orchestration, watchdog, notification, resource and autostart events, filtered by query string
+// Unified event stream: orchestration, watchdog, notification, resource and boot events, filtered by query string
 import { useMemo } from 'react';
 import { Chip, ChipGroup } from '@hx/ui/ui/chip-group';
 import { Input } from '@hx/ui/ui/input';

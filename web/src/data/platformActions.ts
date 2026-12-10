@@ -1,9 +1,7 @@
-// Mutations of notification routing, the autostart plan and redeploy; same contract as actions.ts (toast, refetch, rethrow)
+// Mutations of notification routing and redeploy; same contract as actions.ts (toast, refetch, rethrow)
 import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import type {
-  AutostartPlan,
-  AutostartPlanItem,
   ChannelInput,
   ChannelSendResult,
   MaskedChannel,
@@ -66,17 +64,6 @@ export const markAllRead = () =>
     },
     '标记已读失败',
     NOTIFY,
-  );
-
-export const savePlan = (items: AutostartPlanItem[]) =>
-  run(
-    async () => {
-      const p = await send<AutostartPlan>('PUT', '/api/autostart/plan', { items });
-      toast.success('自启计划已保存', { description: `${p.items.length} 项, 下次开机按这个顺序拉起` });
-      return p;
-    },
-    '保存自启计划失败',
-    ['autostartPlan', ...CORE],
   );
 
 export interface DeployRecord {

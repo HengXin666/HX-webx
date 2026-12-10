@@ -51,6 +51,8 @@ export type OpsEventType =
   | 'notify.unavailable'
   | 'notify.failed'
   | 'autostart.run'
+  | 'boot.started'
+  | 'boot.finished'
   // ---- 统一认证 (2026-10-05) ----
   // 登录成功/失败必须进事件流: 面板绑在 *:36000 (非仅回环), 爆破尝试要留痕,
   // 否则"谁在什么时候试过登进来"无从查证 —— 这是认证中心的基本审计面。

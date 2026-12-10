@@ -1,7 +1,7 @@
 import { Badge } from '@hx/ui/ui/badge';
 import { Card } from '@hx/ui/ui/card';
 import { cn } from '@hx/ui/utils';
-import { groupHref, href } from '../../route';
+import { groupHref } from '../../route';
 import { Link } from '../../router';
 import type { ServiceGroupView } from '../../types';
 import { GroupActions } from './GroupActions';
@@ -30,11 +30,6 @@ export function GroupCard({ group }: { group: ServiceGroupView }) {
             <Badge variant="outline" dot={st.dot}>
               {st.text}
             </Badge>
-            {group.autostart && (
-              <Link to={href({ page: 'autostart', tab: 'plan' })}>
-                <Badge variant="outline">开机自启</Badge>
-              </Link>
-            )}
           </div>
         </div>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

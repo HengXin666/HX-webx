@@ -93,15 +93,6 @@ export function GroupDetail({ name, editing }: { name: string; editing: boolean 
             rows={[
               ['组名', <span className="font-mono">{group.name}</span>],
               ['在线', `${group.onlineCount}/${group.total}`],
-              [
-                '开机自启',
-                <span className="flex items-center gap-2">
-                  {group.autostart ? '已开启' : '未开启'}
-                  <LinkButton to={href({ page: 'autostart', tab: 'plan' })} size="xs" variant="ghost">
-                    设置
-                  </LinkButton>
-                </span>,
-              ],
               ['来源', group.source ?? '—'],
             ]}
           />

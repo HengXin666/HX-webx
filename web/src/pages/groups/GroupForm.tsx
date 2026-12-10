@@ -1,4 +1,4 @@
-// Create / edit a group. Autostart is not edited here: its one switch lives on the autostart page, and saving keeps the current value
+// Create / edit a group
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@hx/ui/ui/alert';
 import { Badge } from '@hx/ui/ui/badge';
@@ -59,7 +59,6 @@ export function GroupForm({
         description: description.trim() || undefined,
         order: group?.order,
         members,
-        autostart: group?.autostart ?? false,
         source: 'manual',
       });
       onClose(n);
