@@ -31,6 +31,7 @@
     "test:deploy": "node server/test/deploy.test.mjs",
     "test:notify": "node server/test/notify.test.mjs",
     "test:snapshot": "node server/test/snapshot.test.mjs",
+    "test:release": "node server/test/release.test.mjs",
     "test:migrate": "node server/test/migrate.test.mjs"
   },
   "keywords": [
