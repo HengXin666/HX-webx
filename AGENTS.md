@@ -54,3 +54,5 @@ same commit; a purely mechanical local edit is exempt.
 Run `npm run verify-notes` before pushing. A guarded source change with no note in the
 same change fails CI; to exempt one deliberately, write `.agents/notes/NOTE-EXEMPT.md`
 containing `note-exempt: <why this change needs no note>`.
+
+- 崩溃看护对 critical 服务的启动宽限: `startedAt` 起 `max(readyTimeoutMs, 60_000)` 内的端口探活失败只保留 `degraded`, 不记 `failed`/崩溃。

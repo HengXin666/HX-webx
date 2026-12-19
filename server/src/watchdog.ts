@@ -42,6 +42,7 @@ import {
 } from './supervisor.js';
 import type { RegisteredService } from './types.js';
 import { checkHealth } from './processUtils.js';
+import { DEFAULT_READY_TIMEOUT_MS } from './deployFields.js';
 
 /** 巡视频率。5s 的取舍：崩溃检测延迟 ≤5s，而每次 tick 只做内存判定 + 少数 HTTP 探活 */
 export const WATCHDOG_INTERVAL_MS = 5_000;
@@ -173,7 +174,9 @@ export class Watchdog implements OpsHooks {
       const online = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 1500);
       view = this.deps.control.buildRunView(svc, online);
       // 端口确实不通 -> 把"声称在跑"改判成失败，evaluate 才看得见它
-      if (!online && view.state !== 'running') {
+      const startupGraceMs = Math.max(svc.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS, 60_000);
+      const inStartupGrace = Date.now() - run.startedAt < startupGraceMs;
+      if (!online && view.state !== 'running' && !inStartupGrace) {
         this.deps.runtime.patch(svc.name, { state: 'failed', exitAt: Date.now() });
         view = this.deps.control.buildRunView(svc, false);
       }

@@ -247,3 +247,15 @@ Status: implemented
 - **手起的服务不被接管**：终端里起一个服务后只在面板注册（不点启动），崩了也没有自动重启。
 - **通知发不出去不能中断自愈**：临时把 `notify-send` 从 PATH 视角弄不可用（或让 session 探测失败），
   看护仍应完成重启，事件流里出现 `notify.unavailable` 并带上原因。
+
+## Critical service startup grace
+
+Critical 服务的端口探活失败只在 `startedAt` 起超过 `max(readyTimeoutMs, 60_000)` 后才把
+`degraded` 改判为 `failed`；启动窗口内不记崩溃。hx-pxy 的冷启动约 20-30s，5s 的
+watchdog tick 会在端口就绪前把 `degraded` 当 `failed`，三连记成熔断，此后每次
+重启撞同一循环，服务永远起不来。
+
+## Alternatives considered
+
+- 不做启动宽限，直接按端口失败计崩溃 — 原行为，慢启动的 critical 服务会被 5s tick 判死。
+- 只延长 `readyTimeoutMs` — 不够，`Control.start` 超时返回后 watchdog 的下一轮仍是 `degraded`。
