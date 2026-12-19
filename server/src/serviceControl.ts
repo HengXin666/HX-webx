@@ -10,6 +10,9 @@ import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
 import { detectHostContext, hostPath, readLogTail, scopeUnit, spawnService, terminateGroup, type HostContext } from './launcher.js';
 import { findProcessOnPort, isProcessAlive, killProcess, waitForPortReady } from './processUtils.js';
+import { declaredPorts, foreignHolders, type PortOwner } from './portGuard.js';
+import { OperationLock } from './operations.js';
+import { PortConflictError, ServiceError } from './serviceError.js';
 import { DEFAULT_KILL_CHECK_MS, DEFAULT_READY_TIMEOUT_MS, DEFAULT_STOP_GRACE_MS, serviceEnv } from './deployFields.js';
 import { runHostCommand, waitForExit } from './hostExec.js';
 import { defaultRespawn, respawnOfRun } from './supervisor.js';
@@ -19,8 +22,10 @@ import type { KillByPortResult, KillResult, LaunchResult, LogResult, ManagedRun,
 /** preStart is a build step, so it gets minutes rather than the start window */
 export const PRESTART_TIMEOUT_MS = 10 * 60_000;
 
-/** Who started it: a watchdog restart keeps the crash count, a user or boot start clears it */
-export type LaunchVia = 'panel' | 'boot' | 'watchdog';
+export { PortConflictError, ServiceError } from './serviceError.js';
+
+/** Who started it: a watchdog restart keeps the crash count, every other start clears it */
+export type LaunchVia = 'panel' | 'boot' | 'watchdog' | 'restart' | 'release';
 
 /** Lifecycle hooks implemented by watchdog.ts; declared here so the dependency stays one way */
 export interface OpsHooks {
@@ -36,16 +41,8 @@ export interface StartOptions {
   via?: LaunchVia;
   /** Redeploy already ran preStart before stopping the old instance */
   skipPreStart?: boolean;
-}
-
-export class ServiceError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'ServiceError';
-  }
+  /** Called from inside the planned operation that holds this service's lock */
+  underOperation?: boolean;
 }
 
 export interface ServiceControlOptions {
@@ -58,6 +55,8 @@ export class ServiceControl {
   readonly host: HostContext;
   /** One start in flight per service: a panel start racing a watchdog restart would bind the port twice */
   private starting = new Set<string>();
+  /** Planned stop, restart and release; the watchdog skips a service while it holds one */
+  readonly ops = new OperationLock();
 
   constructor(
     private registry: Registry,
@@ -85,14 +84,29 @@ export class ServiceControl {
 
   buildRunView(svc: RegisteredService, probedOnline: boolean, opts: { withLog?: boolean } = {}): RunView {
     return buildRunView(
-      { runtime: this.runtime, host: this.host, killEnabled: this.opts.killEnabled, logFileFor: (n) => this.logFileFor(n) },
+      {
+        runtime: this.runtime,
+        host: this.host,
+        killEnabled: this.opts.killEnabled,
+        logFileFor: (n) => this.logFileFor(n),
+        operation: (n) => this.ops.get(n),
+      },
       svc,
       probedOnline,
       opts,
     );
   }
 
+  /** The process tree a run owns, so its own listeners are not mistaken for a conflict */
+  ownerOf(name: string): PortOwner | undefined {
+    const run = this.runtime.get(name);
+    if (!run || run.state !== 'running') return undefined;
+    return { pid: run.pid, pgid: run.pgid, unit: run.unit };
+  }
+
   async start(svc: RegisteredService, opts: StartOptions = {}): Promise<LaunchResult> {
+    const op = this.ops.get(svc.name);
+    if (op && !opts.underOperation) throw new ServiceError(409, `${svc.name} 正在进行计划操作 ${op.kind}, 请等它结束`);
     if (this.starting.has(svc.name)) {
       throw new ServiceError(409, `服务 ${svc.name} 正在启动中（另一次启动尚未结束），请稍候`);
     }
@@ -117,11 +131,9 @@ export class ServiceControl {
     if (prev && !prev.daemonized && this.isAlive(prev)) {
       throw new ServiceError(409, `服务已在运行（PID ${prev.pid ?? '未知'}），无需重复启动`);
     }
-    const holders = await findProcessOnPort(svc.port);
-    if (holders.length > 0) {
-      const desc = holders.map((p) => `PID ${p.pid}${p.command ? ` (${p.command})` : ''}`).join(', ');
-      throw new ServiceError(409, `端口 ${svc.port} 已被占用：${desc}；请先释放端口或改用其它端口`);
-    }
+    // Port preflight: launching into a held port only exits and feeds the crash counter
+    const holders = await foreignHolders(declaredPorts(svc));
+    if (holders.length > 0) throw new PortConflictError(svc.name, holders);
 
     this.opts.hooks?.onLaunchAttempt(svc.name, via);
 
@@ -129,6 +141,7 @@ export class ServiceControl {
     // Crash restarts skip preStart: the code did not change, and a long build would hold the watchdog tick
     if (svc.preStart && !opts.skipPreStart && via !== 'watchdog') await this.runPreStart(svc, via, logFile);
     const readyTimeoutMs = svc.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+    const unit = scopeUnit(svc.name);
     let outcome;
     try {
       outcome = spawnService(this.host, {
@@ -136,7 +149,7 @@ export class ServiceControl {
         command: svc.startCommand,
         logFile,
         env: serviceEnv(svc),
-        unit: scopeUnit(svc.name),
+        unit,
       });
     } catch (err) {
       throw new ServiceError(500, `启动失败: ${(err as Error).message}`);
@@ -150,12 +163,14 @@ export class ServiceControl {
       command: svc.startCommand,
       mode: outcome.mode,
       state: 'running',
+      unit,
       // Read fresh: onLaunchAttempt may have just re-armed a watchdog the previous record had given up on.
       // seenRunning is set now so a crash inside the first watchdog interval still counts
       respawn: {
         ...(respawnOfRun(this.runtime.get(svc.name)) ?? defaultRespawn()),
         enabled: true,
         seenRunning: true,
+        portBlocked: undefined,
         note: '面板启动，已纳入崩溃看护',
       },
     };
@@ -215,7 +230,26 @@ export class ServiceControl {
   }
 
   /** Stops the managed process group; stopped is written only once the group is really gone */
-  async stop(svc: RegisteredService, signal: 'SIGTERM' | 'SIGKILL'): Promise<StopResult> {
+  async stop(svc: RegisteredService, signal: 'SIGTERM' | 'SIGKILL', opts: { underOperation?: boolean } = {}): Promise<StopResult> {
+    if (opts.underOperation) return this.stopImpl(svc, signal);
+    return this.ops.run(svc.name, 'stop', () => this.stopImpl(svc, signal));
+  }
+
+  /** Stop then start under one lock, so the planned exit in between is never seen as a crash */
+  async restart(svc: RegisteredService): Promise<{ stop: StopResult | null; start: LaunchResult }> {
+    return this.ops.run(svc.name, 'restart', async () => {
+      const run = this.runtime.get(svc.name);
+      let stop: StopResult | null = null;
+      if (run && !run.daemonized && this.isAlive(run)) {
+        stop = await this.stopImpl(svc, 'SIGTERM');
+        if (!stop.ok) throw new ServiceError(500, `重启中止: 旧进程未能停止 (${stop.message})`);
+      }
+      const start = await this.start(svc, { via: 'restart', underOperation: true });
+      return { stop, start };
+    });
+  }
+
+  private async stopImpl(svc: RegisteredService, signal: 'SIGTERM' | 'SIGKILL'): Promise<StopResult> {
     if (!this.opts.killEnabled) throw new ServiceError(403, '服务端已禁用停止功能（KILL_ENABLED=false）');
     const run = this.runtime.get(svc.name);
     if (!run) {

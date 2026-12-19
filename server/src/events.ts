@@ -74,7 +74,14 @@ export type OpsEventType =
   // One redeploy: started, one line per step, finished with the outcome
   | 'deploy.started'
   | 'deploy.step'
-  | 'deploy.finished';
+  | 'deploy.finished'
+  // A foreign process holds a declared port, and when it let go
+  | 'service.port_blocked'
+  | 'service.port_freed'
+  // One release: started, one line per step, finished with the outcome
+  | 'release.started'
+  | 'release.step'
+  | 'release.finished';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 

@@ -3,8 +3,10 @@
  * Boundaries: only runs the panel started; never what the user stopped; nothing without startCommand.
  * Windows: 3 crashes in 60s trip the circuit for 30s. An unpinned service is given up after 2 trips in
  * a row; a pinned one backs off 30s, 1m, 2m, 5m and keeps trying.
- * See .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md and
- * .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
+ * A port held by a foreign process is not a crash: restarts wait for it with their own backoff.
+ * See .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md,
+ * .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md and
+ * .agents/notes/implemented/feature/2026-12-19-graceful-release.md
  */
 import type { RuntimeStore } from './runtime.js';
 import type { RegisteredService, RespawnState, RunView } from './types.js';
@@ -21,6 +23,8 @@ export const PINNED_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
 /** Running this long clears the trip count */
 export const RECOVERY_STABLE_MS = 60_000;
 const CRASH_TIMES_MAX = 12;
+/** Recheck delay while a declared port is held by a foreign process, by attempt, capped at the last step */
+export const PORT_BLOCKED_BACKOFF_MS = [5_000, 15_000, 30_000, 60_000] as const;
 
 export function canAutoDisable(svc: RegisteredService): boolean {
   return svc.pinned !== true;
@@ -180,6 +184,28 @@ export class Supervisor {
     rs.note = `第 ${rs.autoRestarts} 次自动重启（${delayMs}ms 后）`;
     this.runtime.patch(svc.name, { respawn: rs });
     return { kind: 'restart', delayMs, crashCount, reason: rs.note };
+  }
+
+  /** Records a foreign port holder; first is true only for the attempt that opened the episode */
+  markPortBlocked(name: string, holders: string, now = Date.now()): { first: boolean; nextCheckAt: number; attempts: number } {
+    const run = this.runtime.get(name);
+    const rs: RespawnState = { ...(respawnOfRun(run) ?? adoptedRespawn()) };
+    const prev = rs.portBlocked;
+    const attempts = (prev?.attempts ?? 0) + 1;
+    const delay = PORT_BLOCKED_BACKOFF_MS[Math.min(attempts - 1, PORT_BLOCKED_BACKOFF_MS.length - 1)]!;
+    rs.portBlocked = { since: prev?.since ?? now, attempts, nextCheckAt: now + delay, holders };
+    rs.note = `端口被占用, ${Math.round(delay / 1000)}s 后再查 (第 ${attempts} 次): ${holders}`;
+    if (run) this.runtime.patch(name, { respawn: rs });
+    return { first: prev === undefined, nextCheckAt: rs.portBlocked.nextCheckAt, attempts };
+  }
+
+  /** Ends a port-blocked episode; returns it when there was one */
+  clearPortBlocked(name: string): RespawnState['portBlocked'] {
+    const run = this.runtime.get(name);
+    const rs = respawnOfRun(run);
+    if (!run || !rs?.portBlocked) return undefined;
+    this.runtime.patch(name, { respawn: { ...rs, portBlocked: undefined, note: '占用端口的进程已退出, 恢复看护' } });
+    return rs.portBlocked;
   }
 
   /** Clears the trip count once a run stayed up for RECOVERY_STABLE_MS; returns the cleared count */

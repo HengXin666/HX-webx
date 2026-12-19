@@ -36,6 +36,8 @@ import { buildSnapshot } from './snapshot.js';
 import { createSnapshotRouter } from './routes/snapshot.js';
 import { createNotifyRouter } from './routes/notify.js';
 import { createDeployRouter } from './routes/deploy.js';
+import { createReleaseRouter } from './routes/release.js';
+import { Releaser } from './release.js';
 import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 import { migrateDataDir } from './migrate.js';
 import { mkdirSync } from 'node:fs';
@@ -109,6 +111,7 @@ const dispatch = (alert: Parameters<NotifyHub['dispatch']>[0]) => hub.dispatch(a
 const control = new ServiceControl(registry, runtime, { killEnabled: KILL_ENABLED, dataDir: DATA_DIR });
 const watchdog = new Watchdog({ registry, runtime, control, events, notifier, hub, health });
 const redeployer = new Redeployer({ control, events, notify: dispatch });
+const releaser = new Releaser({ control, registry, runtime, events, notify: dispatch });
 control.setHooks(watchdog);
 // 组的批量启停是独立模块（见 groupControl.ts 文件头）：它只调 control 的公开方法，
 // 所以"进程语义只有一处"这条保证没有因为拆分而被打破。
@@ -198,6 +201,7 @@ app.use(
 );
 app.use('/api', createNotifyRouter(hub));
 app.use('/api', createDeployRouter({ redeployer, registry, health }));
+app.use('/api', createReleaseRouter({ releaser, control, registry, health }));
 
 // ---- 运维：事件流 / 崩溃看护 / 通知通道 ----
 app.use('/api', createOpsRouter({ events, watchdog, notifier, registry }));

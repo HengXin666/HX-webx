@@ -30,7 +30,7 @@ const CENTER_LOAD_DAYS = 7;
 
 /** Events that belong in the in-panel center: warnings and errors, minus delivery bookkeeping and per-step deploy lines */
 export function isNotifiable(e: OpsEvent): boolean {
-  return (e.level === 'warn' || e.level === 'error') && !e.type.startsWith('notify.') && e.type !== 'deploy.step';
+  return (e.level === 'warn' || e.level === 'error') && !e.type.startsWith('notify.') && e.type !== 'deploy.step' && e.type !== 'release.step';
 }
 
 export interface NotifyHubDeps {
