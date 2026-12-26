@@ -67,5 +67,64 @@ t('删除后列表少一条', eng3.list().length === 2);
 // ⑧ 音效清单只给真实存在的
 t('可选音效非空', eng3.availableSounds().length > 0);
 
+// ⑨ deliver: 缺省 webx, 旧文件补齐; island 不被 tick 触发, 靠 markFired 写回
+const fs = await import('node:fs');
+const dir2 = mkdtempSync(join(tmpdir(), 'remtest-'));
+let sent = 0;
+const countingNotifier = { send: async () => { sent++; return { ok: true }; }, desktopEnv: () => null };
+fs.writeFileSync(join(dir2, 'reminders.json'), JSON.stringify({ version: 1, reminders: [
+  { id: 'old', name: '旧', enabled: true, intervalMinutes: 40, title: '旧', body: '', sound: { kind: 'none' },
+    sticky: true, createdAt: 1, updatedAt: 1, lastFiredAt: 1, fireCount: 2 },
+] }));
+const e4 = new ReminderEngine({ dataDir: dir2, notifier: countingNotifier, host });
+t('旧条目读盘补成 webx', e4.get('old').deliver === 'webx');
+t('新建缺省 webx', e4.create({ name: '缺省' }).deliver === 'webx');
+const isl = e4.create({ name: '岛', deliver: 'island', sound: { kind: 'none' } });
+t('新建可选 island', isl.deliver === 'island');
+t('非法 deliver 按 webx', e4.create({ name: '乱', deliver: 'x' }).deliver === 'webx');
+const raw4 = JSON.parse(fs.readFileSync(join(dir2, 'reminders.json'), 'utf-8'));
+raw4.reminders.find((r) => r.id === isl.id).lastFiredAt = Date.now() - 41 * 60 * 1000;
+fs.writeFileSync(join(dir2, 'reminders.json'), JSON.stringify(raw4));
+const e5 = new ReminderEngine({ dataDir: dir2, notifier: countingNotifier, host });
+t('island 到期后 nextInMs 为 0', e5.view().find((r) => r.id === isl.id).nextInMs === 0);
+const before = sent;
+const fired5 = await e5.tick();
+t('island 不被 tick 触发 (webx 只触发旧的那条)', fired5 === 1 && sent - before === 1 && e5.get(isl.id).fireCount === 0);
+t('island 经 PUT 保持', e5.update(isl.id, { name: '岛2' }).deliver === 'island');
+t('markFired 不存在返回 null', e5.markFired('nope') === null);
+const m = e5.markFired(isl.id);
+t('markFired 计数 +1 并重新计时', m.fireCount === 1 && e5.view().find((r) => r.id === isl.id).nextInMs > 39 * 60 * 1000);
+const at = Date.now() - 5 * 60 * 1000;
+t('markFired 接受 at', e5.markFired(isl.id, at).lastFiredAt === at && e5.get(isl.id).fireCount === 2);
+t('at 不晚于现在', e5.markFired(isl.id, Date.now() + 3600_000).lastFiredAt <= Date.now());
+t('写回落盘', new ReminderEngine({ dataDir: dir2, notifier: countingNotifier, host }).get(isl.id).fireCount === 3);
+
+// ⑩ 路由: POST /:id/fired 与 deliver 校验
+const express = (await import('express')).default;
+const { createReminderRouter } = await import('../dist/routes/reminders.js');
+const app = express();
+app.use(express.json());
+app.use('/api/reminders', createReminderRouter(e5));
+const srv = app.listen(0, '127.0.0.1');
+await new Promise((r) => srv.once('listening', r));
+const base = `http://127.0.0.1:${srv.address().port}/api/reminders`;
+const req = async (method, path, body) => {
+  const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  return { status: res.status, json: await res.json() };
+};
+const g = await req('GET', '');
+t('GET 带 deliver', g.json.data.items.every((r) => r.deliver === 'webx' || r.deliver === 'island'));
+const f1 = await req('POST', `/${isl.id}/fired`, {});
+t('POST fired 计数 +1', f1.status === 200 && f1.json.data.fireCount === 4);
+const f2 = await req('POST', `/${isl.id}/fired`, { at: 1700000000000 });
+t('POST fired 带 at', f2.json.data.lastFiredAt === 1700000000000);
+t('POST fired 坏 at -> 400', (await req('POST', `/${isl.id}/fired`, { at: 'x' })).status === 400);
+t('POST fired 不存在 -> 404', (await req('POST', '/nope/fired', {})).status === 404);
+t('PUT 坏 deliver -> 400', (await req('PUT', `/${isl.id}`, { deliver: 'x' })).status === 400);
+t('POST 坏 deliver -> 400', (await req('POST', '', { name: 'a', deliver: 1 })).status === 400);
+const p1 = await req('PUT', `/${isl.id}`, { deliver: 'webx' });
+t('PUT 切回 webx', p1.json.data.deliver === 'webx');
+srv.close();
+
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
