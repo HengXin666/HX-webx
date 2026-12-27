@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { MIN_INTERVAL_MINUTES, ReminderEngine, SOUND_CHOICES } from '../reminders.js';
+import { MIN_INTERVAL_MINUTES, REMINDER_DELIVERS, ReminderEngine, SOUND_CHOICES } from '../reminders.js';
 
 /**
  * 定时提醒端点。
@@ -25,6 +25,8 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  const fail = (res: Response, code: number, error: string): void => {
  res.status(code).json({ ok: false, error });
  };
+ const badDeliver = (body: Record<string, unknown>): boolean =>
+ body.deliver !== undefined && !REMINDER_DELIVERS.includes(body.deliver as never);
 
  /** 列表（附"还有多久响"与音效是否真的存在） */
  router.get('/', (_req: Request, res: Response) => {
@@ -45,10 +47,14 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  if (body.intervalMinutes !== undefined && typeof body.intervalMinutes !== 'number') {
  return fail(res, 400, 'intervalMinutes 必须是数字');
  }
+ if (badDeliver(body)) return fail(res, 400, "deliver 只能是 'webx' 或 'island'");
  ok(res, engine.create(body as never));
  });
 
  router.put('/:id', (req: Request, res: Response) => {
+ if (badDeliver((req.body ?? {}) as Record<string, unknown>)) {
+ return fail(res, 400, "deliver 只能是 'webx' 或 'island'");
+ }
  const updated = engine.update(req.params.id as string, (req.body ?? {}) as never);
  if (!updated) return fail(res, 404, `提醒不存在: ${req.params.id}`);
  ok(res, updated);
@@ -80,6 +86,17 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  if (!r) return fail(res, 404, `提醒不存在: ${req.params.id}`);
  engine.stopSound(r.id);
  ok(res, { id: r.id, silenced: true });
+ });
+
+ /** 灵动岛响过一次后写回 (deliver = island 时 webx 自己不响, 计时靠这条); body.at 可选, 毫秒时间戳 */
+ router.post('/:id/fired', (req: Request, res: Response) => {
+ const at = ((req.body ?? {}) as Record<string, unknown>).at;
+ if (at !== undefined && (typeof at !== 'number' || !Number.isFinite(at) || at <= 0)) {
+ return fail(res, 400, 'at 必须是毫秒时间戳');
+ }
+ const r = engine.markFired(req.params.id as string, at as number | undefined);
+ if (!r) return fail(res, 404, `提醒不存在: ${req.params.id}`);
+ ok(res, r);
  });
 
  return router;

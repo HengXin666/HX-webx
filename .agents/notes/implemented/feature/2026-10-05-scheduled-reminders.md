@@ -120,6 +120,8 @@ Status: implemented
     `/tmp` 不是一个（各自的 mount namespace）, 落容器 `/tmp` 宿主读不到。
   · 目录要先建（`echo >` 不自动建父目录; 那一步静默失败会得到
     "声音响了但 pid 没落盘" = 关不掉, 且表现与"压根没写 kill"完全一样, 极难查）。
+- 每条提醒可交给灵动岛来响（`deliver: 'island'`, 缺省 `webx`）: webx 不弹不响只算到期,
+  岛响过后 `POST /:id/fired` 写回; 见 `2026-12-27-reminder-deliver-island.md`。
 
 ## Alternatives considered
 

@@ -8,7 +8,7 @@ import { Switch } from '@hx/ui/ui/switch';
 import { Textarea } from '@hx/ui/ui/textarea';
 import { StatefulButton } from '@hx/ui/interactions';
 import { saveReminder } from '../../data/actions';
-import type { ReminderInput } from '../../types';
+import type { ReminderDeliver, ReminderInput } from '../../types';
 
 const NO_SOUND = '__none__';
 
@@ -29,6 +29,7 @@ export function ReminderForm({
   const [body, setBody] = useState(initial?.body ?? '');
   const [icon, setIcon] = useState(initial?.icon ?? '');
   const [sticky, setSticky] = useState(initial?.sticky ?? true);
+  const [deliver, setDeliver] = useState<ReminderDeliver>(initial?.deliver ?? 'webx');
   const [sound, setSound] = useState(initial?.sound?.kind === 'none' ? NO_SOUND : (initial?.sound?.file ?? sounds[0]?.file ?? NO_SOUND));
   const [error, setError] = useState<string | null>(null);
   const mins = Number(interval);
@@ -45,6 +46,7 @@ export function ReminderForm({
         body: body.trim(),
         icon: icon.trim() || undefined,
         sticky,
+        deliver,
         sound: sound === NO_SOUND ? { kind: 'none' } : { kind: 'system', file: sound },
       },
       id,
@@ -71,6 +73,17 @@ export function ReminderForm({
               <Switch checked={sticky} onCheckedChange={setSticky} />
             </Field>
           </div>
+          <Field label="提醒方式" description="灵动岛: 由 HX-Island 出卡片和声音, 这里不再弹系统通知">
+            <Select value={deliver} onValueChange={(v) => setDeliver(v as ReminderDeliver)}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="webx">系统通知</SelectItem>
+                <SelectItem value="island">灵动岛</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
           <Field label="通知标题">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="该喝水啦～" />
           </Field>

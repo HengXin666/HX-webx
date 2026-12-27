@@ -280,6 +280,9 @@ export interface ReminderSound {
   file?: string;
 }
 
+// webx pops a desktop notification; island leaves the sound and card to HX-Island
+export type ReminderDeliver = 'webx' | 'island';
+
 export interface Reminder {
   id: string;
   name: string;
@@ -291,6 +294,7 @@ export interface Reminder {
   sound: ReminderSound;
   // true keeps the desktop notification until the user closes it
   sticky: boolean;
+  deliver: ReminderDeliver;
   createdAt: number;
   updatedAt: number;
   lastFiredAt: number | null;
@@ -314,6 +318,7 @@ export interface ReminderInput {
   icon?: string;
   sound?: ReminderSound;
   sticky?: boolean;
+  deliver?: ReminderDeliver;
 }
 
 export type CredentialType = 'bearer' | 'basic' | 'header' | 'form-login';

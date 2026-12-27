@@ -43,6 +43,13 @@ export interface ReminderSound {
   file?: string;
 }
 
+/**
+ * 谁来响: `webx` 自己弹通知并放声音; `island` 交给 HX-Island, webx 只算到期时刻,
+ * 由岛响完后 `POST /:id/fired` 写回 (见 .agents/notes/implemented/feature/2026-12-27-reminder-deliver-island.md)
+ */
+export type ReminderDeliver = 'webx' | 'island';
+export const REMINDER_DELIVERS: readonly ReminderDeliver[] = ['webx', 'island'];
+
 export interface Reminder {
   id: string;
   name: string;
@@ -56,6 +63,8 @@ export interface Reminder {
   sound: ReminderSound;
   /** 通知气泡是否永不自动消失（"只能手动关闭"的核心） */
   sticky: boolean;
+  /** 旧文件没有这个字段, 读盘时补成 `webx` */
+  deliver: ReminderDeliver;
   createdAt: number;
   updatedAt: number;
   /** 上次触发时刻（重启后据此判断是否该补发 —— 见 nextDueAt 的说明） */
@@ -138,7 +147,11 @@ export class ReminderEngine {
         );
         return;
       }
-      this.items = Array.isArray(raw.reminders) ? raw.reminders : [];
+      // deliver 是加出来的可选字段, 不升版本 (升版本会把用户的提醒整份丢掉)
+      this.items = (Array.isArray(raw.reminders) ? raw.reminders : []).map((r) => ({
+        ...r,
+        deliver: r.deliver === 'island' ? 'island' : 'webx',
+      }));
     } catch (err) {
       console.warn('[reminders] 读取失败（按空处理）:', (err as Error).message);
     }
@@ -178,6 +191,7 @@ export class ReminderEngine {
       icon: input.icon,
       sound: input.sound ?? { kind: 'system', file: DEFAULT_SOUND_FILE },
       sticky: input.sticky ?? true,
+      deliver: input.deliver === 'island' ? 'island' : 'webx',
       createdAt: now,
       updatedAt: now,
       // 新建时把"上次触发"设成**现在**，于是首次提醒在一个间隔之后
@@ -245,6 +259,7 @@ export class ReminderEngine {
    */
   private dueAt(r: Reminder, now: number): boolean {
     if (!r.enabled) return false;
+    if (r.deliver === 'island') return false; // 岛自己按同一判据排程并响, webx 不出声也不记次
     if (this.firing.has(r.id)) return false; // 上一条还没被关掉，不叠发
     const last = r.lastFiredAt ?? r.createdAt;
     return now - last >= r.intervalMinutes * 60_000;
@@ -328,6 +343,29 @@ export class ReminderEngine {
       },
     });
     return { ...result, reminderId: r.id };
+  }
+
+  /**
+   * 岛响过一次后写回: lastFiredAt = at (缺省现在, 不晚于现在), fireCount + 1。
+   * 与 fire() 记账同一形状, 于是 view() 的 nextInMs 和面板计数对两种 deliver 一致
+   */
+  markFired(id: string, at?: number): Reminder | null {
+    const all = this.items.slice();
+    const i = all.findIndex((x) => x.id === id);
+    if (i < 0) return null;
+    const now = Date.now();
+    const when = at === undefined ? now : Math.min(at, now);
+    const next = { ...all[i]!, lastFiredAt: when, fireCount: all[i]!.fireCount + 1 };
+    all[i] = next;
+    this.items = all;
+    this.persist();
+    this.opts.events?.append({
+      level: 'info',
+      type: 'reminder.fired',
+      message: `提醒「${next.name}」已由灵动岛触发`,
+      detail: { id, via: 'island', at: when },
+    });
+    return next;
   }
 
   /**
