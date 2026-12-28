@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make the panel come back after a reboot: Docker enabled at boot, container restart policy set.
+# Make the panel come back after a reboot (Docker enabled at boot, container restart policy) and link the webx CLI.
 # Idempotent: each step checks first and only changes what is missing. Never restarts the container.
 set -euo pipefail
 
@@ -9,6 +9,12 @@ SUDO=""
 [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 say() { printf '[install-autostart] %s\n' "$*"; }
+
+# The webx CLI for agents: one command to run a service on a panel-chosen port
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+ln -sfn "$(cd "$(dirname "$0")" && pwd)/webx" "$bin/webx"
+say "webx CLI linked at $bin/webx (make sure $bin is on PATH)"
 
 if ! command -v systemctl >/dev/null 2>&1; then
   say "systemctl not found; enable the Docker daemon at boot with your init system, then rerun"

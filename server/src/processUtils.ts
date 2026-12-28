@@ -254,7 +254,8 @@ export async function checkHealthUrl(baseUrl: string, healthPath: string, timeou
       signal: AbortSignal.timeout(timeoutMs),
       headers: { Accept: '*/*' },
     });
-    return res.status >= 200 && res.status < 400;
+    // Any HTTP answer below 500 means something is serving: 401, 404 or a redirect to a login page all count
+    return res.status >= 200 && res.status < 500;
   } catch {
     return false;
   }

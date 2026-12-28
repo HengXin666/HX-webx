@@ -3,9 +3,9 @@ import { lazy, Suspense } from 'react';
 import { Badge } from '@hx/ui/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@hx/ui/ui/tabs';
 import { useService } from '../../data/hooks';
-import { respawnView, runStateView, SOURCE_LABEL } from '../../domain/runState';
+import { respawnView, runStateView } from '../../domain/runState';
 import { href, SERVICE_TABS, serviceHref, type ServiceTab } from '../../route';
-import { navigate } from '../../router';
+import { Link, navigate } from '../../router';
 import { EmptyState, LinkButton, Loading, StatusBadge } from '../../ui/kit';
 import { ServiceIcon } from '../../ui/ServiceIcon';
 import { ServiceEventsTab } from './ServiceEventsTab';
@@ -42,7 +42,11 @@ export function ServiceDetail({ name, tab }: { name: string; tab: ServiceTab }) 
             <span className="font-mono text-sm text-muted-foreground">:{svc.port}</span>
             <StatusBadge view={runStateView(svc)} live={svc.run.state === 'running'} />
             {rs && <StatusBadge view={rs} />}
-            <Badge variant="secondary">{SOURCE_LABEL[svc.source]}</Badge>
+            <Link to={href({ page: 'services' }, { project: svc.project })}>
+              <Badge variant="outline" className="hover:bg-accent">
+                {svc.project}
+              </Badge>
+            </Link>
           </div>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">{svc.description || '没有描述'}</p>
         </div>

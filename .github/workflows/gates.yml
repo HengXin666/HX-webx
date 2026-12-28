@@ -49,11 +49,11 @@ jobs:
 
       - name: Server tests
         run: |
-          npm run test:reminders
           npm run test:directurl
           npm run test:deploy
           npm run test:notify
           npm run test:migrate
+          npm run test:run
           npm run test:snapshot
 
       - name: Agent Note gates

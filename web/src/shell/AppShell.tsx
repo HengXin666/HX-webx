@@ -8,7 +8,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -19,14 +18,15 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@hx/ui/ui/sidebar';
-import { LogOut, Server } from 'lucide-react';
-import { countByLevel, watchdogAlertCount } from '../domain/attention';
+import { LogOut } from 'lucide-react';
 import { fmtDuration } from '../domain/format';
-import { useAttention, useNotifySummary, useNow, useReminders } from '../data/hooks';
+import { useAttention, useNotifySummary, useNow } from '../data/hooks';
+import { useResource } from '../data/store';
 import { uptimeSec } from '../data/snapshot';
-import type { Route } from '../route';
+import { href, type Route } from '../route';
 import { Link } from '../router';
 import { Hint } from '../ui/kit';
+import { BrandMark } from '../ui/BrandMark';
 import { Bell } from './Bell';
 import { Crumbs } from './Crumbs';
 import { CommandPalette } from './CommandPalette';
@@ -45,22 +45,22 @@ export function AppShell({
   children: ReactNode;
 }) {
   const { attention, services, info, error } = useAttention();
-  const reminders = useReminders();
+  // The address book row count only shows once the page has loaded it
+  const ports = useResource<{ rows: { isDefault: boolean; listening: boolean }[] }>('ports', 60_000);
   const notify = useNotifySummary();
   const now = useNow(30_000);
   const online = services.filter((s) => s.online).length;
 
   const badges = useMemo<Record<BadgeKey, ReactNode>>(() => {
-    const c = countByLevel(attention);
-    const wd = watchdogAlertCount(attention);
+    const errors = attention.filter((i) => i.level === 'error').length;
+    const toAlienate = ports.data?.rows.filter((r) => r.isDefault && r.listening).length ?? 0;
     return {
-      attention: c.error > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{c.error}</Badge> : null,
-      services: services.length > 0 ? `${online}/${services.length}` : null,
-      watchdog: wd > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{wd}</Badge> : null,
+      services:
+        errors > 0 ? <Badge variant="destructive" className="h-5 px-1.5">{errors}</Badge> : services.length > 0 ? `${online}/${services.length}` : null,
+      ports: toAlienate > 0 ? <Badge variant="outline" dot="warning" className="h-5 px-1.5">{toAlienate}</Badge> : null,
       unread: notify && notify.unread > 0 ? <Badge variant="secondary" className="h-5 px-1.5">{notify.unread > 99 ? '99+' : notify.unread}</Badge> : null,
-      reminders: reminders.data?.items.length || null,
     };
-  }, [attention, services.length, online, reminders.data, notify]);
+  }, [attention, services.length, online, ports.data, notify]);
 
   return (
     <SidebarProvider>
@@ -69,13 +69,11 @@ export function AppShell({
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" asChild>
-                <Link to="/overview">
-                  <span className="grid size-8 place-items-center rounded-lg bg-brand text-brand-foreground">
-                    <Server className="size-4" />
-                  </span>
+                <Link to={href({ page: 'services' })}>
+                  <BrandMark className="size-8" />
                   <span className="flex min-w-0 flex-col leading-tight">
                     <span className="truncate font-semibold">HX-Webx</span>
-                    <span className="truncate text-xs text-muted-foreground">本机部署与监控{info ? ` · v${info.version}` : ''}</span>
+                    <span className="truncate text-xs text-muted-foreground">本机服务, 名字代替端口{info ? ` · v${info.version}` : ''}</span>
                   </span>
                 </Link>
               </SidebarMenuButton>
@@ -83,29 +81,26 @@ export function AppShell({
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          {NAV.map((section, i) => (
-            <SidebarGroup key={i}>
-              {section.label && <SidebarGroupLabel>{section.label}</SidebarGroupLabel>}
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {section.items.map((item) => {
-                    const badge = item.badge ? badges[item.badge] : null;
-                    return (
-                      <SidebarMenuItem key={item.to}>
-                        <SidebarMenuButton asChild isActive={item.match(route)} tooltip={item.label}>
-                          <Link to={item.to}>
-                            <item.icon />
-                            <span>{item.label}</span>
-                          </Link>
-                        </SidebarMenuButton>
-                        {badge !== null && badge !== undefined && <SidebarMenuBadge>{badge}</SidebarMenuBadge>}
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          ))}
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {NAV.map((item) => {
+                  const badge = item.badge ? badges[item.badge] : null;
+                  return (
+                    <SidebarMenuItem key={item.to}>
+                      <SidebarMenuButton asChild isActive={item.match(route)} tooltip={item.label}>
+                        <Link to={item.to}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                      {badge !== null && badge !== undefined && <SidebarMenuBadge>{badge}</SidebarMenuBadge>}
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
         </SidebarContent>
         <SidebarFooter>
           <div className="px-2 text-xs leading-relaxed text-muted-foreground group-data-[collapsible=icon]:hidden">

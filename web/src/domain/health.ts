@@ -31,8 +31,3 @@ export function breakdown(services: ServiceView[]): Record<Bucket, number> & { t
   for (const s of services) b[bucketOf(s)] += 1;
   return b;
 }
-
-// Configured to start but never started by the panel: an opportunity, kept out of the to-do list
-export function adoptable(services: ServiceView[]): ServiceView[] {
-  return services.filter((s) => !s.run.managed && Boolean(s.startCommand?.trim()) && Boolean(s.workdir?.trim()));
-}

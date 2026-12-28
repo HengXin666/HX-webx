@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { DataTable, type ColumnDef } from '@hx/ui/data';
-import { Badge } from '@hx/ui/ui/badge';
 import { useNow } from '../../data/hooks';
 import { uptimeSec } from '../../data/snapshot';
 import { fmtDuration } from '../../domain/format';
@@ -10,7 +9,8 @@ import { Link, navigate } from '../../router';
 import type { ServiceView } from '../../types';
 import { StatusBadge } from '../../ui/kit';
 import { ServiceIcon } from '../../ui/ServiceIcon';
-import { PrimaryAction, ServiceMenu } from './ServiceActions';
+import { serviceDirectUrl } from '../../directUrl';
+import { PinSwitch, PrimaryAction, ServiceMenu } from './ServiceActions';
 
 export function ServiceTable({ rows }: { rows: ServiceView[] }) {
   const now = useNow(10_000);
@@ -29,7 +29,16 @@ export function ServiceTable({ rows }: { rows: ServiceView[] }) {
           </div>
         ),
       },
-      { id: 'port', header: '端口', enableSorting: false, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.port}</span> },
+      {
+        id: 'port',
+        header: '端口',
+        enableSorting: false,
+        cell: ({ row: { original: s } }) => (
+          <a href={serviceDirectUrl(s)} target="_blank" rel="noopener noreferrer" className="font-mono tabular-nums hover:text-brand hover:underline" onClick={(e) => e.stopPropagation()}>
+            :{s.port}
+          </a>
+        ),
+      },
       {
         id: 'state',
         header: '状态',
@@ -45,16 +54,12 @@ export function ServiceTable({ rows }: { rows: ServiceView[] }) {
         },
       },
       {
-        id: 'groups',
-        header: '服务组',
+        id: 'pinned',
+        header: '常驻',
         enableSorting: false,
         cell: ({ row }) => (
-          <div className="flex flex-wrap gap-1">
-            {(row.original.groups ?? []).map((g) => (
-              <Badge key={g} variant="outline">
-                {g}
-              </Badge>
-            ))}
+          <div onClick={(e) => e.stopPropagation()}>
+            <PinSwitch svc={row.original} />
           </div>
         ),
       },

@@ -5,7 +5,7 @@ import { Button } from '@hx/ui/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@hx/ui/ui/card';
 import { Field } from '@hx/ui/ui/field';
 import { Input } from '@hx/ui/ui/input';
-import { Server } from 'lucide-react';
+import { BrandMark } from '../ui/BrandMark';
 
 export function LoginPage({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
   const [username, setUsername] = useState('admin');
@@ -32,9 +32,7 @@ export function LoginPage({ onLogin }: { onLogin: (username: string, password: s
     <div className="grid min-h-svh place-items-center bg-background p-6">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <div className="mb-2 grid size-10 place-items-center rounded-lg bg-brand text-brand-foreground">
-            <Server className="size-5" />
-          </div>
+          <BrandMark className="mb-2 size-10" />
           <CardTitle>登录 HX-Webx</CardTitle>
           <CardDescription>你正在从别的机器访问本机服务; 登录一次, 本机各服务面板都不用再单独登录</CardDescription>
         </CardHeader>

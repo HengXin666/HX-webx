@@ -2,6 +2,8 @@
 
 Status: implemented
 
+Archived: 2026-12-10
+
 ## Problem
 
 用户的要求（2026-10-05）:

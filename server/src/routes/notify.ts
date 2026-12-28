@@ -1,4 +1,4 @@
-// HTTP layer for notification channels, routing rules, quiet hours and the in-panel center; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
+// HTTP layer for notification channels and the in-panel center; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import { Router, type Request, type Response } from 'express';
 import { NotifyConfigError } from '../notifyConfig.js';
 import type { NotifyHub } from '../notifyHub.js';

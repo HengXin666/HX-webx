@@ -122,17 +122,4 @@ export class Registry {
   list(): RegisteredService[] {
     return [...this.services.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
-
-  /** 剔除过期 TTL 服务，返回被移除的名字 */
-  sweepExpired(now = Date.now()): string[] {
-    const expired: string[] = [];
-    for (const [name, s] of this.services) {
-      if (s.ttlMs > 0 && now - s.updatedAt > s.ttlMs) {
-        this.services.delete(name);
-        expired.push(name);
-      }
-    }
-    if (expired.length > 0) this.persist();
-    return expired;
-  }
 }

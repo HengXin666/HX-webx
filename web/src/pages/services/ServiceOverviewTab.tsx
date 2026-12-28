@@ -1,5 +1,4 @@
 import { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
-import { Badge } from '@hx/ui/ui/badge';
 import { Button } from '@hx/ui/ui/button';
 import { CopyField } from '@hx/ui/ui/copy-field';
 import { Code } from 'lucide-react';
@@ -7,9 +6,9 @@ import { useNow } from '../../data/hooks';
 import { uptimeSec } from '../../data/snapshot';
 import { useResource } from '../../data/store';
 import { fmtDuration, fmtTime } from '../../domain/format';
-import { healthView, respawnView, SOURCE_LABEL } from '../../domain/runState';
+import { healthView, respawnView } from '../../domain/runState';
 import { proxyUrl, serviceDirectUrl } from '../../directUrl';
-import { groupHref, href } from '../../route';
+import { href } from '../../route';
 import { Link } from '../../router';
 import type { LogResult, ServiceView } from '../../types';
 import { MetaList, Section, StatusBadge } from '../../ui/kit';
@@ -79,8 +78,8 @@ export function ServiceOverviewTab({ svc }: { svc: ServiceView }) {
                 '看护',
                 <span className="flex items-center gap-2">
                   {rs ? <StatusBadge view={rs} /> : '未托管, 看护不碰它'}
-                  <Link to={href({ page: 'monitor', tab: 'watchdog' }, { q: svc.name })} className="text-xs text-brand hover:underline">
-                    管理
+                  <Link to={href({ page: 'events', tab: 'all' }, { service: svc.name, type: 'watchdog' })} className="text-xs text-brand hover:underline">
+                    看护记录
                   </Link>
                 </span>,
               ],
@@ -91,24 +90,15 @@ export function ServiceOverviewTab({ svc }: { svc: ServiceView }) {
         <Section title="注册">
           <MetaList
             rows={[
-              ['来源', SOURCE_LABEL[svc.source]],
+              [
+                '项目',
+                <Link to={href({ page: 'services' }, { project: svc.project })} className="text-brand hover:underline">
+                  {svc.project}
+                </Link>,
+              ],
+              ['常驻', svc.pinned ? '是: 面板开机时拉起, 崩溃后一直重试' : '否'],
               ['注册于', fmtTime(svc.createdAt)],
               ['更新于', fmtTime(svc.updatedAt)],
-              ['TTL', svc.ttlMs > 0 ? `到 ${fmtTime(svc.updatedAt + svc.ttlMs)}` : '长期'],
-              [
-                '服务组',
-                (svc.groups ?? []).length === 0 ? (
-                  '—'
-                ) : (
-                  <span className="flex flex-wrap gap-1">
-                    {svc.groups.map((g) => (
-                      <Link key={g} to={groupHref(g)}>
-                        <Badge variant="outline" className="hover:bg-accent">{g}</Badge>
-                      </Link>
-                    ))}
-                  </span>
-                ),
-              ],
             ]}
           />
         </Section>

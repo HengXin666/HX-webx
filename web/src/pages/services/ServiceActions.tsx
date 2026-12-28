@@ -12,8 +12,8 @@ import {
 } from '@hx/ui/ui/dropdown-menu';
 import { StatefulButton } from '@hx/ui/interactions';
 import { Switch } from '@hx/ui/ui/switch';
-import { Copy, Ellipsis, ExternalLink, FileText, Pencil, Play, Rocket, Route as RouteIcon, Square, Trash2, Unplug, Zap } from 'lucide-react';
-import { copyText, killService, quiet, setPinned, startService, stopService, terminateService, unregisterService } from '../../data/actions';
+import { Copy, Ellipsis, ExternalLink, FileText, Pencil, Play, RotateCcw, Rocket, Route as RouteIcon, Square, Trash2 } from 'lucide-react';
+import { copyText, quiet, removeService, setPinned, startService, stopService } from '../../data/actions';
 import { useCore } from '../../data/hooks';
 import { redeployService } from '../../data/platformActions';
 import { proxyUrl, serviceDirectUrl } from '../../directUrl';
@@ -22,12 +22,26 @@ import { navigate, setQuery, useQuery } from '../../router';
 import type { ServiceView } from '../../types';
 import { Hint } from '../../ui/kit';
 
-export type ConfirmAction = 'stop' | 'terminate' | 'kill' | 'remove' | 'redeploy';
+export type ConfirmAction = 'stop' | 'restart' | 'remove' | 'redeploy';
 
 const CONFIRM: Record<ConfirmAction, { title: string; description: string; label: string; destructive: boolean; run: (n: string) => Promise<unknown> }> = {
-  stop: { title: '停止服务', description: '停止面板启动的进程组 (SIGTERM). 用户手动停止的服务看护不会回拉', label: '停止', destructive: false, run: stopService },
-  terminate: { title: '优雅终止进程', description: '按端口反查进程并发送 SIGTERM; 不论是不是面板启动的. 注册项保留', label: '终止', destructive: true, run: terminateService },
-  kill: { title: '强制杀死进程', description: '按端口反查进程并发送 SIGKILL, 进程没有机会清理. 注册项保留, 之后可再启动', label: '杀死', destructive: true, run: killService },
+  stop: {
+    title: '停止服务',
+    description: '先发 SIGTERM, 宽限期过后仍未退出就 SIGKILL; 不是面板启动的按端口停. 手动停止的服务看护不会回拉',
+    label: '停止',
+    destructive: false,
+    run: stopService,
+  },
+  restart: {
+    title: '重启服务',
+    description: '停止后按原命令重新启动, 端口不变',
+    label: '重启',
+    destructive: false,
+    run: async (n) => {
+      await stopService(n);
+      return startService(n);
+    },
+  },
   redeploy: {
     title: '重新部署',
     description: '先跑启动前构建 (preStart), 成功后再停止旧进程并启动新的; 构建失败时旧实例保持运行. 构建较长时这里会一直等到它结束',
@@ -35,7 +49,7 @@ const CONFIRM: Record<ConfirmAction, { title: string; description: string; label
     destructive: false,
     run: (n) => redeployService(n, new URLSearchParams(window.location.search).get('pull') === '1'),
   },
-  remove: { title: '移除注册', description: '只从注册表删除, 不杀进程; 它也会从所有服务组里消失', label: '移除', destructive: true, run: unregisterService },
+  remove: { title: '移除服务', description: '停止面板启动的进程, 再删除注册项; 端口释放给别的服务', label: '移除', destructive: true, run: removeService },
 };
 
 export function useConfirm() {
@@ -125,8 +139,11 @@ export function ServiceMenu({ svc, size = 'icon-sm' }: { svc: ServiceView; size?
         <DropdownMenuItem onSelect={() => navigate(serviceHref(svc.name, 'logs'))}>
           <FileText /> 日志
         </DropdownMenuItem>
+        <DropdownMenuItem disabled={!svc.run.canStop} onSelect={() => ask('restart', svc.name)}>
+          <RotateCcw /> 重启
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => navigate(serviceHref(svc.name, 'config'))}>
-          <Pencil /> 编辑注册项
+          <Pencil /> 编辑
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!canRedeploy(svc)} onSelect={() => ask('redeploy', svc.name)}>
           <Rocket /> 重新部署…
@@ -139,14 +156,8 @@ export function ServiceMenu({ svc, size = 'icon-sm' }: { svc: ServiceView; size?
           <Copy /> 复制代理地址
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => ask('terminate', svc.name)}>
-          <Unplug /> 终止 (SIGTERM)
-        </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onSelect={() => ask('kill', svc.name)}>
-          <Zap /> 杀死 (SIGKILL)
-        </DropdownMenuItem>
         <DropdownMenuItem variant="destructive" onSelect={() => ask('remove', svc.name)}>
-          <Trash2 /> 移除注册
+          <Trash2 /> 移除
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

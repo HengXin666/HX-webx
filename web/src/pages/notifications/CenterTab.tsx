@@ -48,7 +48,7 @@ export function CenterTab() {
       </Section>
       <Section
         title="通知"
-        description="警告与错误级事件, 不论是否真的推送出去 (免打扰, 限流也在这里补看)"
+        description="警告与错误级事件, 不论是否真的推送出去 (被限流的也在这里补看)"
         action={
           <>
             <ChipGroup size="sm" value={showAll ? 'all' : 'unread'} onValueChange={(v) => setQuery({ show: v === 'all' ? 'all' : '' }, { replace: true })}>
@@ -73,10 +73,10 @@ export function CenterTab() {
           empty={showAll ? '最近 7 天没有警告或错误' : '没有未读通知'}
         />
         <div className="mt-3 flex flex-wrap gap-2">
-          <LinkButton to={href({ page: 'events' })} size="xs" variant="ghost">
+          <LinkButton to={href({ page: 'events', tab: 'all' })} size="xs" variant="ghost">
             完整事件流
           </LinkButton>
-          <LinkButton to={href({ page: 'notifications', tab: 'channels' })} size="xs" variant="ghost">
+          <LinkButton to={href({ page: 'settings', section: 'notifications' })} size="xs" variant="ghost">
             通知发到哪里
           </LinkButton>
         </div>

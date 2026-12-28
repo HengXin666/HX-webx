@@ -8,9 +8,7 @@ export { CORE_KEYS };
 
 const URLS: Record<string, string> = {
   infoFull: '/api/info',
-  watchdogFull: '/api/ops/watchdog',
-  groupDecls: '/api/groups',
-  reminders: '/api/reminders',
+  ports: '/api/ports',
   resources: '/api/ops/resources',
   credentials: '/api/credentials',
   coverage: '/api/credentials/coverage',

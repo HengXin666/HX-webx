@@ -13,7 +13,6 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 console.log('1. every page round-trips');
 const pages: Route[] = [
-  { page: 'overview' },
   { page: 'services' },
   { page: 'service-new' },
   { page: 'service', name: 'gh-pool', tab: 'overview' },
@@ -21,72 +20,56 @@ const pages: Route[] = [
   { page: 'service', name: 'gh-pool', tab: 'config' },
   { page: 'service', name: 'gh-pool', tab: 'resources' },
   { page: 'service', name: 'gh-pool', tab: 'events' },
-  { page: 'groups' },
-  { page: 'group-new' },
-  { page: 'group', name: 'jungle' },
-  { page: 'group-edit', name: 'jungle' },
-  { page: 'monitor', tab: 'resources' },
-  { page: 'monitor', tab: 'watchdog' },
-  { page: 'monitor', tab: 'ports' },
-  { page: 'events' },
-  { page: 'notifications', tab: 'center' },
-  { page: 'notifications', tab: 'channels' },
-  { page: 'notifications', tab: 'rules' },
-  { page: 'notifications', tab: 'quiet' },
-  { page: 'notify-channel', id: 'desktop' },
-  { page: 'notify-channel', id: 'new' },
-  { page: 'notify-channel', id: 'ntfy-phone' },
-  { page: 'reminders' },
-  { page: 'reminder-new' },
-  { page: 'reminder-edit', id: 'r1' },
+  { page: 'ports' },
+  { page: 'events', tab: 'all' },
+  { page: 'events', tab: 'inbox' },
   { page: 'settings', section: 'general' },
+  { page: 'settings', section: 'notifications' },
   { page: 'settings', section: 'credentials' },
   { page: 'settings', section: 'ai' },
   { page: 'settings', section: 'about' },
+  { page: 'notify-channel', id: 'desktop' },
+  { page: 'notify-channel', id: 'new' },
 ];
 for (const r of pages) {
-  const p = pathOf(r);
-  const back = parsePath(p);
-  t(`${p} parses back canonically`, same(back.route, r) && back.canonical);
+  const p = parsePath(pathOf(r));
+  t(`${pathOf(r)} parses back and is canonical`, same(p.route, r) && p.canonical);
 }
-t('all page paths are distinct', new Set(pages.map(pathOf)).size === pages.length);
-t('no page is the bare root', pages.every((r) => pathOf(r) !== '/'));
 
-console.log('2. rewrites');
-const rewrite = (path: string, to: string) => {
-  const p = parsePath(path);
-  t(`${path} -> ${to}`, !p.canonical && pathOf(p.route) === to);
+console.log('2. legacy, unknown and incomplete paths are rewritten');
+const rewrite = (from: string, to: string) => {
+  const p = parsePath(from);
+  t(`${from} -> ${to}`, !p.canonical && pathOf(p.route) === to);
 };
-rewrite('/', '/overview');
-rewrite('/nope', '/overview');
-rewrite('/services/gh-pool', '/services/gh-pool/overview');
-rewrite('/services/gh-pool/bogus', '/services/gh-pool/overview');
-rewrite('/monitor', '/monitor/resources');
-rewrite('/resources', '/monitor/resources');
-rewrite('/ops', '/monitor/watchdog');
-rewrite('/settings', '/settings/general');
-rewrite('/reminders/r1', '/reminders');
-rewrite('/overview/extra', '/overview');
-rewrite('/notifications', '/notifications/center');
-rewrite('/notifications/bogus', '/notifications/center');
-rewrite('/notifications/channels/x/y', '/notifications/channels/x');
+rewrite('/', '/services');
+rewrite('/overview', '/services');
+rewrite('/nope', '/services');
+rewrite('/groups/jungle', '/services');
 rewrite('/autostart', '/services');
-rewrite('/autostart/boots/1765300000000', '/services');
+rewrite('/reminders', '/services');
+rewrite('/services/x', '/services/x/overview');
+rewrite('/services/x/bogus', '/services/x/overview');
+rewrite('/monitor/ports', '/ports');
+rewrite('/monitor/resources', '/services');
+rewrite('/monitor/watchdog', '/services');
+rewrite('/events/all', '/events');
+rewrite('/notifications/center', '/events/inbox');
+rewrite('/notifications/channels', '/settings/notifications');
+rewrite('/notifications/rules', '/settings/notifications');
+rewrite('/notifications/channels/ntfy', '/settings/notifications/ntfy');
+rewrite('/settings', '/settings/general');
 
 console.log('3. names are encoded');
 t('service names with dots survive', parsePath(pathOf({ page: 'service', name: 'a.b_c-1', tab: 'logs' })).route.page === 'service');
-const odd = parsePath(pathOf({ page: 'group', name: 'x y' }));
-t('encoded group names decode', odd.route.page === 'group' && odd.route.name === 'x y');
 t('a broken escape does not throw', parsePath('/services/%E0%A4%A/overview').route.page === 'service');
-
 const ch = parsePath(pathOf({ page: 'notify-channel', id: 'a b' }));
 t('channel ids are encoded', ch.route.page === 'notify-channel' && ch.route.id === 'a b' && ch.canonical);
 
 console.log('4. filters live in the query string');
-t('filters are appended', href({ page: 'services' }, { q: 'gh pool', state: 'dead' }) === '/services?q=gh+pool&state=dead');
-t('empty filters are dropped', href({ page: 'services' }, { q: '', state: undefined, group: null }) === '/services');
+t('filters are appended', href({ page: 'services' }, { q: 'gh pool' }) === '/services?q=gh+pool');
+t('empty filters are dropped', href({ page: 'services' }, { q: '', state: undefined }) === '/services');
 t('confirm dialogs live in the query', href({ page: 'service', name: 'x', tab: 'overview' }, { confirm: 'redeploy', target: 'x', pull: 1 }) === '/services/x/overview?confirm=redeploy&target=x&pull=1');
-t('numbers are kept', href({ page: 'monitor', tab: 'ports' }, { port: 8080 }) === '/monitor/ports?port=8080');
+t('numbers are kept', href({ page: 'ports' }, { q: 8080 }) === '/ports?q=8080');
 
 console.log(`\n${pass} passed / ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

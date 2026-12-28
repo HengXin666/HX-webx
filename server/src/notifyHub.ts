@@ -1,4 +1,4 @@
-// Notification routing over channels, quiet hours, rate-limit digest and the in-panel read cursor; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
+// Delivery to every enabled channel, rate-limit digest and the in-panel read cursor; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventStore, OpsEvent } from './events.js';
@@ -6,7 +6,6 @@ import type { Notifier } from './notify.js';
 import { NOTIFY_DEDUPE_MS, NOTIFY_MAX_PER_MINUTE } from './notify.js';
 import {
   applyConfigUpdate,
-  inQuietHours,
   maskChannel,
   parseStoredConfig,
   renderBody,
@@ -99,9 +98,6 @@ export class NotifyHub {
   view(): NotifyConfigView {
     return {
       channels: this.config.channels.map(maskChannel),
-      rules: this.config.rules,
-      quietHours: this.config.quietHours,
-      quietNow: this.quietNow(),
       desktop: this.deps.notifier.availability(),
     };
   }
@@ -113,23 +109,15 @@ export class NotifyHub {
     return this.view();
   }
 
-  quietNow(): boolean {
-    return inQuietHours(this.config.quietHours, this.now());
-  }
-
   /** Route one alert; every outcome, including suppression, lands in the event log */
   async dispatch(alert: NotifyAlert): Promise<ChannelSendResult[]> {
     const at = this.now();
-    const routes = routeAlert(this.config, alert);
+    const routes = routeAlert(this.config);
     const skip = (why: string, detail: Record<string, string>): ChannelSendResult[] => {
       this.deps.events.append({ level: 'info', type: 'notify.skipped', service: alert.service, message: `${alert.title} — 未发送: ${why}`, detail: { kind: alert.kind, ...detail } });
       return [];
     };
-    if (routes.length === 0) return skip('没有匹配的通知路由', {});
-    const q = this.config.quietHours;
-    if (inQuietHours(q, at) && !(q.allowErrors && alert.level === 'error')) {
-      return skip(`免打扰时段 ${q.start}-${q.end}`, { channels: routes.join(',') });
-    }
+    if (routes.length === 0) return skip('没有启用的通知渠道', {});
     const results: ChannelSendResult[] = [];
     for (const id of routes) {
       const channel = this.config.channels.find((c) => c.id === id)!;
@@ -138,7 +126,7 @@ export class NotifyHub {
     return results;
   }
 
-  /** Send a fixed test message through one channel, ignoring rules, quiet hours and limits */
+  /** Send a fixed test message through one channel, ignoring limits */
   async test(id: string): Promise<ChannelSendResult | null> {
     const channel = this.config.channels.find((c) => c.id === id);
     if (!channel) return null;

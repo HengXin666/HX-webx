@@ -1,6 +1,8 @@
 // One-shot data migrations run before any store loads; see .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { HostContext } from './launcher.js';
+import { projectOf } from './project.js';
 
 /** Services that were hard-coded as never-give-up infrastructure before pinned existed */
 const LEGACY_CRITICAL = ['hx-pxy', 'hxcp', 'hx-browser'];
@@ -9,7 +11,7 @@ type Json = Record<string, unknown>;
 
 interface Step {
   id: string;
-  run(dir: string): string[];
+  run(dir: string, host: HostContext): string[];
 }
 
 function readJson(file: string): Json | null {
@@ -80,20 +82,72 @@ const pinnedV1: Step = {
   },
 };
 
-export const STEPS: Step[] = [pinnedV1];
+/**
+ * Drops source and ttlMs, turns groups into project overrides where a group name differs from the
+ * derived project, and archives groups.json and reminders.json. notify.json keeps channels and the read cursor
+ */
+const simplifyV2: Step = {
+  id: 'simplify-v2',
+  run(dir, host) {
+    const log: string[] = [];
+    const regFile = join(dir, 'registry.json');
+    const reg = readJson(regFile);
+    const services = Array.isArray(reg?.services) ? (reg.services as Json[]) : [];
+    const groups = Array.isArray(readJson(join(dir, 'groups.json'))?.groups) ? (readJson(join(dir, 'groups.json'))!.groups as Json[]) : [];
+    if (reg && services.length > 0) {
+      backup(regFile, 'simplify-v2');
+      const byName = new Map(services.map((s) => [String(s.name), s]));
+      const overrides: string[] = [];
+      for (const g of groups) {
+        for (const m of names(g.members)) {
+          const s = byName.get(m);
+          if (!s || typeof s.project === 'string') continue;
+          const derived = projectOf(host, { workdir: typeof s.workdir === 'string' ? s.workdir : undefined });
+          if (derived !== String(g.name)) {
+            s.project = String(g.name);
+            overrides.push(`${m}→${g.name}`);
+          }
+        }
+      }
+      for (const s of services) {
+        delete s.source;
+        delete s.ttlMs;
+      }
+      writeJson(regFile, reg);
+      log.push(`project overrides: ${overrides.join(', ') || '(none)'}`);
+    }
+    if (archive(join(dir, 'groups.json'))) log.push('groups.json archived');
+    if (archive(join(dir, 'reminders.json'))) log.push('reminders.json archived');
+    const notifyFile = join(dir, 'notify.json');
+    const notify = readJson(notifyFile);
+    if (notify && ('rules' in notify || 'quietHours' in notify)) {
+      backup(notifyFile, 'simplify-v2');
+      delete notify.rules;
+      delete notify.quietHours;
+      writeJson(notifyFile, notify);
+      log.push('notify.json: rules and quiet hours dropped, channels kept');
+    }
+    return log;
+  },
+};
+
+export const STEPS: Step[] = [pinnedV1, simplifyV2];
+
+/** Without a host context paths are read as they are, which is right when the server runs on the host */
+const NO_HOST: HostContext = { mode: 'host', uid: 0, gid: 0, home: '', hostPid: 1, hostRoot: '', detail: '' };
 
 interface Ledger {
   applied: string[];
 }
 
 /** Idempotent: each step runs once per data dir and records itself in migrations.json */
-export function migrateDataDir(dir: string, steps: Step[] = STEPS): string[] {
+export function migrateDataDir(dir: string, host: HostContext = NO_HOST, steps: Step[] = STEPS): string[] {
   const ledgerFile = join(dir, 'migrations.json');
   const ledger = (readJson(ledgerFile) as Ledger | null) ?? { applied: [] };
   const out: string[] = [];
   for (const step of steps) {
     if (ledger.applied.includes(step.id)) continue;
-    for (const line of step.run(dir)) out.push(`${step.id}: ${line}`);
+    for (const line of step.run(dir, host)) out.push(`${step.id}: ${line}`);
     ledger.applied.push(step.id);
     writeJson(ledgerFile, ledger);
   }

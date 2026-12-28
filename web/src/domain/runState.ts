@@ -60,4 +60,3 @@ export function respawnView(rs: RespawnState | undefined): StateView | null {
   return { tone: 'muted', text: '看护已关', title: rs.note ?? '崩溃不会被自动拉起' };
 }
 
-export const SOURCE_LABEL: Record<ServiceView['source'], string> = { ai: 'AI', manual: '手动', cli: 'CLI' };

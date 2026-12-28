@@ -1,8 +1,6 @@
 // Wire types of the panel API, a front-end copy of server/src/types.ts
 import type { DeployFields, DeployFieldsInput, SnapshotService } from './platformTypes';
 
-export type Source = 'ai' | 'manual' | 'cli';
-
 export interface RegisteredService extends DeployFields {
   name: string;
   host: string;
@@ -14,10 +12,10 @@ export interface RegisteredService extends DeployFields {
   workdir?: string;
   startCommand?: string;
   icon?: string;
-  source: Source;
+  // Project override; empty means the git root of workdir
+  project?: string;
   createdAt: number;
   updatedAt: number;
-  ttlMs: number;
   pinned?: boolean;
 }
 
@@ -83,6 +81,27 @@ export interface PortQueryResult {
   processes: ProcessInfo[];
 }
 
+// GET /api/ports, the address book: every listening port plus every registered one
+export interface PortRow {
+  port: number;
+  listening: boolean;
+  address: string | null;
+  pid: number | null;
+  process: string | null;
+  // Registered service on this port; null means an external listener
+  service: string | null;
+  project: string | null;
+  // A framework default that should move to a panel-chosen high port
+  isDefault: boolean;
+  inRange: boolean;
+}
+
+export interface PortsView {
+  range: [number, number];
+  rangeUsed: number;
+  rows: PortRow[];
+}
+
 export interface RegisterRequest {
   name: string;
   port: number;
@@ -94,8 +113,7 @@ export interface RegisterRequest {
   workdir?: string;
   startCommand?: string;
   icon?: string;
-  source?: Source;
-  ttlMs?: number;
+  project?: string;
   pinned?: boolean;
   env?: DeployFieldsInput['env'];
   preStart?: DeployFieldsInput['preStart'];
@@ -139,7 +157,6 @@ export interface ServerInfo {
   version: string;
   name: string;
   serviceCount: number;
-  groupCount: number;
   killEnabled: boolean;
   launchEnabled: boolean;
   execMode: string;
@@ -156,73 +173,7 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
-}
-
-export interface ServiceGroup {
-  name: string;
-  title?: string;
-  description?: string;
-  order: number;
-  // Member order is start order
-  members: string[];
-  source: Source;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface GroupMemberView {
-  name: string;
-  missing: boolean;
-  online: boolean;
-  runState: RunView['state'] | 'unknown';
-  canStart: boolean;
-  canStop: boolean;
-  reason?: string;
-  port?: number;
-  // Direct URL of the member computed by the server, not the /proxy mapping
-  url?: string;
-  workdir?: string;
-  startCommand?: string;
-  respawn?: RespawnState;
-}
-
-// Built on the client from the snapshot; description and source come from /api/groups only on the pages that show them
-export interface ServiceGroupView extends Omit<ServiceGroup, 'description' | 'source' | 'createdAt' | 'updatedAt'> {
-  description?: string;
-  source?: Source;
-  membersView: GroupMemberView[];
-  total: number;
-  onlineCount: number;
-  runningCount: number;
-  empty: boolean;
-  healthy: boolean;
-  canStartAll: boolean;
-  canStopAll: boolean;
-}
-
-export interface GroupRequest {
-  name: string;
-  title?: string;
-  description?: string;
-  order?: number;
-  members: string[];
-  source?: Source;
-}
-
-export interface GroupActionItem {
-  name: string;
-  ok: boolean;
-  action: 'started' | 'stopped' | 'skipped' | 'failed';
-  message: string;
-  online?: boolean;
-  readyMs?: number | null;
-}
-
-export interface GroupActionResult {
-  name: string;
-  ok: boolean;
-  items: GroupActionItem[];
-  summary: string;
+  portRange: [number, number];
 }
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
@@ -243,77 +194,6 @@ export interface OpsEventsResponse {
   days: string[];
   buffered: number;
   bytes: number;
-}
-
-export interface OpsWatchdogItem {
-  name: string;
-  managed: boolean;
-  configurable: boolean;
-  enabled: boolean;
-  autoRestarts: number;
-  lastRestartAt: number | null;
-  circuitOpenUntil: number | null;
-  circuitOpenCount: number;
-  crashCountInWindow: number;
-  disabledAt: number | null;
-  disabledReason?: string;
-  note?: string;
-}
-
-export interface OpsWatchdogResponse {
-  enabled: boolean;
-  intervalMs: number;
-  stats: {
-    watched: number;
-    armed: number;
-    restarting: number;
-    circuitOpen: number;
-    disabled: number;
-    totalAutoRestarts: number;
-  };
-  notify: { available: boolean; reason?: string; source?: string };
-  items: OpsWatchdogItem[];
-}
-
-export interface ReminderSound {
-  kind: 'system' | 'none';
-  file?: string;
-}
-
-export interface Reminder {
-  id: string;
-  name: string;
-  enabled: boolean;
-  intervalMinutes: number;
-  title: string;
-  body: string;
-  icon?: string;
-  sound: ReminderSound;
-  // true keeps the desktop notification until the user closes it
-  sticky: boolean;
-  createdAt: number;
-  updatedAt: number;
-  lastFiredAt: number | null;
-  fireCount: number;
-  nextInMs: number;
-  soundAvailable: boolean;
-}
-
-export interface ReminderList {
-  items: Reminder[];
-  sounds: Array<{ label: string; file: string }>;
-  minIntervalMinutes: number;
-}
-
-export interface ReminderInput {
-  name: string;
-  enabled?: boolean;
-  intervalMinutes?: number;
-  title?: string;
-  body?: string;
-  icon?: string;
-  sound?: ReminderSound;
-  sticky?: boolean;
 }
 
 export type CredentialType = 'bearer' | 'basic' | 'header' | 'form-login';

@@ -15,9 +15,10 @@ import { navigate } from '../../router';
 import { ACCENTS, MODES } from '../../shell/ThemeMenu';
 import type { ServerInfo } from '../../types';
 import { MetaList, PageHeader, Section } from '../../ui/kit';
+import { ChannelsTab } from '../notifications/ChannelsTab';
 import { CredentialsSection } from './CredentialsSection';
 
-const LABEL: Record<SettingsSection, string> = { general: '通用', credentials: '凭据', ai: 'AI 接入', about: '关于' };
+const LABEL: Record<SettingsSection, string> = { general: '通用', notifications: '通知', credentials: '凭据', ai: 'AI 接入', about: '关于' };
 
 function General() {
   const { mode, accent, setMode, setAccent } = useTheme();
@@ -105,9 +106,10 @@ export function SettingsPage({ section, session, onLogout }: { section: Settings
         </TabsList>
       </Tabs>
       {section === 'general' && <General />}
+      {section === 'notifications' && <ChannelsTab />}
       {section === 'credentials' && <CredentialsSection />}
       {section === 'ai' && (
-        <Section title="给 AI 的接入提示词" description="复制给写代码的 AI, 它就会在启动服务后把服务注册进来">
+        <Section title="给 AI 的接入提示词" description="复制给写代码的 AI; 它只需要知道面板存在, 服务一律用 webx run 起, 端口由面板分配">
           <CopyField value={AI_PROMPT} multiline maxHeight={480} mono={false} size="sm" />
         </Section>
       )}

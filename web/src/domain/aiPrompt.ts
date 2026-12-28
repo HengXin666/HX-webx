@@ -1,25 +1,13 @@
 // Prompt copied for AI agents; the full contract is docs/AI-INTEGRATION.md
-export const AI_PROMPT = `【接入 HX-Webx 本地服务注册中心】
-你启动本地服务后，请通过 HTTP API 把它注册到 HX-Webx，我就能在面板上看到/访问它。
-关键点（细节见服务端 docs/AI-INTEGRATION.md，用到时再查）：
-1. 启动服务【前】先查端口是否冲突：GET /api/ports/:port ，used=true 就换端口，别硬上。
-2. 服务启动成功并确认可响应后，再注册：POST /api/services
-   body 里带 name、port；建议带上 host、healthPath、description、source。
-   若这个服务以后要反复起，请一并带上 workdir（项目绝对路径）与 startCommand（启动命令）——
-   这样我在面板上就能直接「启动 / 停止 / 看日志」，不用再开终端。
-   改已有的一项用 PUT /api/services/<name>（body 同上但不含 name，name 在 URL 上且不可改）；
-   只改声明、不动进程。别用"先 DELETE 再 POST"来改配置 —— 那会把该服务从所有服务组里摘掉。
-3. 告诉我注册名，我能用 /proxy/<name>/ 直达你的服务，不用记端口。
-4. 注册项配了 startCommand 的话，重启用 POST /api/services/<name>/start，
-   停止用 POST /api/services/<name>/stop，看日志用 GET /api/services/<name>/logs?tail=200；
-   不要自己另造一套启动逻辑。
-4b. 一个项目的前端+后端要一起起停时，用服务组：POST /api/groups 带上 members（顺序即启动顺序），
-   之后 POST /api/groups/<组名>/start | /stop 一键整组；要开机自动拉起就 POST /api/services/<名字>/pin {"pinned":true}。
-4c. 该注册的是「浏览器能打开的那个 HTTP 端口」——前端 dev server 的端口，不是后端 API 端口。
-4d. 崩溃自愈看护是自动的：面板启动过的服务异常退出会被自动拉起，1 分钟内连崩 3 次则熔断并停用看护。
-   你要查"刚才出了什么事"用 GET /api/ops/events（可带 level/service/day 过滤），
-   那记的是编排层动作（谁在什么时候崩/重启/熔断），服务自己的输出仍在 /api/services/<name>/logs。
-5. 用完清理（两件事，别混）：杀进程用 POST /api/services/:name/kill
-   （signal=SIGTERM 优雅 / SIGKILL 强杀），**两种都保留注册项**；
-   要让它从列表里消失、且确实不要了，再单独 DELETE /api/services/:name（不杀进程）。
-注册前后都按需调用，遇到字段报错就按返回的 ok:false + error 修正。`;
+export const AI_PROMPT = `【本机服务交给 HX-Webx】
+本机跑开发服务一律用 webx, 不要自己起进程, 不要自己挑端口。
+端口异化: 不要用 3000 / 5173 / 8000 / 8080 这类默认端口; 面板从高位段给每个服务分配专属端口, 同名永远拿回同一个, 命令里用 $PORT (或 {port}) 取它。
+用名字找服务, 不要记端口。
+
+webx run <名字> -- <启动命令>     在当前目录注册并启动, 返回 url / logs / project
+webx ls                           看所有服务
+webx stop <名字>  |  webx rm <名字>   停止 (超时自动 SIGKILL) / 停止并注销
+
+例: webx run blog-web -- npm run dev -- --port $PORT --host 127.0.0.1
+起不来时返回日志尾巴, 多半是命令没用 $PORT。要开机拉起并且崩溃一直重试加 --pin。
+同一个 git 仓库下的服务自动归为一个项目。没有 webx 命令时用 HTTP: POST /api/run {name, cmd, cwd}, 细节见 docs/AI-INTEGRATION.md。`;

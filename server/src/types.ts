@@ -20,11 +20,10 @@ export interface RegisteredService extends DeployFields {
   startCommand?: string;
   /** Icon override; empty means auto discovery in favicon.ts */
   icon?: string;
-  source: 'ai' | 'manual' | 'cli';
+  /** Project override; empty means the git root of workdir, see project.ts */
+  project?: string;
   createdAt: number;
   updatedAt: number;
-  /** 0 means no expiry */
-  ttlMs: number;
   /**
    * Kept running: started when the panel boots, restarted with endless backoff, never given up on.
    * The only switch that brings a service up without a user action, see .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
@@ -103,8 +102,8 @@ export interface ServiceRuntime {
   run: RunView;
 }
 
-/** groups is derived from the group store, never stored on the entry */
-export type ServiceView = RegisteredService & ServiceRuntime & { groups: string[] };
+/** project is the derived value (override or git root), see project.ts */
+export type ServiceView = RegisteredService & ServiceRuntime & { project: string };
 
 export interface RegisterRequest extends DeployFieldsInput {
   name: string;
@@ -117,8 +116,8 @@ export interface RegisterRequest extends DeployFieldsInput {
   workdir?: string;
   startCommand?: string;
   icon?: string;
-  source?: 'ai' | 'manual' | 'cli';
-  ttlMs?: number;
+  /** Omitted keeps the stored value; empty string clears the override */
+  project?: string;
   /** Omitted keeps the stored value */
   pinned?: boolean;
 }
@@ -201,7 +200,6 @@ export interface ServerInfo {
   version: string;
   name: string;
   serviceCount: number;
-  groupCount: number;
   killEnabled: boolean;
   /** Start and stop share the KILL_ENABLED switch */
   launchEnabled: boolean;
@@ -219,57 +217,10 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
+  portRange: [number, number];
 }
 
-/** A named set of services started and stopped together (data/groups.json) */
-export interface ServiceGroup {
-  name: string;
-  title?: string;
-  description?: string;
-  order: number;
-  /** Start order */
-  members: string[];
-  source: 'ai' | 'manual' | 'cli';
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface GroupRequest {
-  name: string;
-  title?: string;
-  description?: string;
-  order?: number;
-  members?: string[];
-  source?: 'ai' | 'manual' | 'cli';
-}
-
-export interface GroupMemberView {
-  name: string;
-  missing: boolean;
-  online: boolean;
-  runState: RunView['state'] | 'unknown';
-  canStart: boolean;
-  canStop: boolean;
-  reason?: string;
-  port?: number;
-  /** Direct URL computed by the server, see web/src/directUrl.ts */
-  url?: string;
-  workdir?: string;
-  startCommand?: string;
-  respawn?: RespawnState;
-}
-
-export interface ServiceGroupView extends ServiceGroup {
-  membersView: GroupMemberView[];
-  total: number;
-  onlineCount: number;
-  runningCount: number;
-  empty: boolean;
-  healthy: boolean;
-  canStartAll: boolean;
-  canStopAll: boolean;
-}
-
+/** Result of starting or stopping every service of a project */
 export interface GroupActionItem {
   name: string;
   ok: boolean;

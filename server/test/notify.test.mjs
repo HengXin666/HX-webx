@@ -1,4 +1,4 @@
-// Notification routing: rules pick channels, quiet hours suppress, secrets are masked, the center counts unread
+// Notification delivery: every enabled channel gets every alert, secrets are masked, the center counts unread
 import http from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,28 +36,25 @@ console.log('① default config keeps today\'s behavior: everything to the deskt
 await hub.dispatch(alert('service.restarted', 'info', 't0'));
 t('desktop got the alert', desktop.length === 1 && desktop[0].urgency === 'low');
 
-console.log('② rules route by kind and minimum level');
+console.log('② every enabled channel gets every alert');
 hub.update({
   channels: [
     { id: 'desktop', type: 'desktop', enabled: true },
     { id: 'phone', type: 'webhook', name: 'ntfy', url: hookUrl, method: 'POST', headers: { Authorization: 'Bearer s3cret' },
       bodyTemplate: '{"title":"{{title}}","message":"{{body}}","kind":"{{kind}}"}' },
   ],
-  rules: [
-    { kinds: ['service.*'], minLevel: 'warn', channels: ['phone'] },
-    { kinds: ['*'], minLevel: 'error', channels: ['desktop'] },
-  ],
 });
 desktop.length = 0;
-await hub.dispatch(alert('service.restarted', 'info', 't1'));
-t('info below every rule reaches nobody', desktop.length === 0 && received.length === 0);
 await hub.dispatch(alert('service.circuit_open', 'warn', 't2'));
-t('warn service.* reaches the webhook only', received.length === 1 && desktop.length === 0);
+t('both channels got it', received.length === 1 && desktop.length === 1);
 const sent = JSON.parse(received[0].body);
 t('template is rendered with JSON escaping', sent.message === 'B "quoted"' && sent.kind === 'service.circuit_open');
 t('stored header is sent', received[0].auth === 'Bearer s3cret' && received[0].url === '/topic-secret');
+const toggle = (on) => hub.update({ channels: hub.view().channels.map((c) => (c.id === 'desktop' ? { ...c, enabled: on } : c)) });
+toggle(false);
 await hub.dispatch(alert('deploy.failed', 'error', 't3'));
-t('error deploy.failed reaches the desktop, not the service-only webhook', desktop.length === 1 && received.length === 1);
+t('a disabled channel gets nothing', desktop.length === 1 && received.length === 2);
+toggle(true);
 
 console.log('③ GET masks secrets, PUT with masks keeps them');
 const view = hub.view();
@@ -66,26 +63,8 @@ t('url is not returned', phone.url === undefined && !JSON.stringify(view).includ
 t('header value is masked', phone.headers.Authorization === '***' && !JSON.stringify(view).includes('s3cret'));
 hub.update({ channels: view.channels.map((c) => (c.id === 'phone' ? { ...c, name: 'renamed' } : c)) });
 await hub.dispatch(alert('service.circuit_open', 'warn', 't4'));
-t('after a masked round trip the webhook still gets the real url and header', received.length === 2 && received[1].auth === 'Bearer s3cret' && received[1].url === '/topic-secret');
+t('after a masked round trip the webhook still gets the real url and header', received.length === 3 && received[2].auth === 'Bearer s3cret' && received[2].url === '/topic-secret');
 t('secrets stay on disk only', readFileSync(join(dir, 'notify.json'), 'utf-8').includes('s3cret'));
-
-console.log('④ quiet hours suppress delivery but still log it');
-hub.update({ quietHours: { enabled: true, start: '11:00', end: '13:00', timezone: 'UTC', allowErrors: false } });
-const before = received.length + desktop.length;
-await hub.dispatch(alert('service.circuit_open', 'warn', 't5'));
-await hub.dispatch(alert('deploy.failed', 'error', 't6'));
-t('nothing delivered inside quiet hours', received.length + desktop.length === before);
-t('suppression is in the event log', events.list().filter((e) => e.type === 'notify.skipped' && e.message.includes('免打扰')).length === 2);
-hub.update({ quietHours: { enabled: true, start: '11:00', end: '13:00', timezone: 'UTC', allowErrors: true } });
-await hub.dispatch(alert('deploy.failed', 'error', 't7'));
-t('allowErrors lets an error through', desktop.length === 2);
-clock = Date.parse('2026-12-10T13:30:00Z');
-t('outside the window it is not quiet', hub.quietNow() === false);
-hub.update({ quietHours: { enabled: true, start: '22:00', end: '07:00', timezone: 'Asia/Singapore', allowErrors: false } });
-clock = Date.parse('2026-12-10T15:30:00Z'); // 23:30 in Singapore
-t('window across midnight in another zone', hub.quietNow() === true);
-clock = Date.parse('2026-12-10T23:30:00Z'); // 07:30 next day in Singapore
-t('and it ends at its end', hub.quietNow() === false);
 
 console.log('⑤ rate-limited drops come back as a digest line');
 desktopReply = { ok: false, rateLimited: true, reason: 'cap' };
@@ -99,9 +78,6 @@ t('the digest is emitted once', !desktop.at(-1).body.includes('另有'));
 
 console.log('⑥ invalid config is rejected and nothing changes');
 let threw = false;
-try { hub.update({ rules: [{ kinds: ['*'], minLevel: 'info', channels: ['nope'] }] }); } catch { threw = true; }
-t('rule pointing at a missing channel is refused', threw && hub.view().rules.length === 2);
-threw = false;
 try { hub.update({ channels: [{ id: 'x', type: 'webhook', url: 'ftp://h/' }] }); } catch { threw = true; }
 t('non-http webhook is refused', threw);
 

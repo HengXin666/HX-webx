@@ -1,4 +1,4 @@
-// Channel list: desktop plus webhooks, each with an on/off switch and a test send; the editor is /notifications/channels/:id
+// Channel list in Settings: desktop plus webhooks, each with an on/off switch and a test send; the editor is /settings/notifications/:id
 import { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
 import { Badge } from '@hx/ui/ui/badge';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle, ItemTrigger } from '@hx/ui/ui/item';
@@ -38,7 +38,6 @@ export function ChannelsTab() {
         <AlertDescription>{cfg.error ?? '读不到通知配置'}</AlertDescription>
       </Alert>
     );
-  const routed = new Set(data.rules.flatMap((r) => r.channels));
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -58,7 +57,7 @@ export function ChannelsTab() {
         )}
         <Section
           title="渠道"
-          description="停用的渠道不会被任何规则发送; 测试发送不受规则, 免打扰和限流影响"
+          description="每个启用的渠道都会收到警告与错误; 测试发送不受限流影响"
           action={
             <LinkButton to={channelHref(NEW_CHANNEL)} size="xs">
               <Plus /> 新建 webhook
@@ -80,11 +79,6 @@ export function ChannelsTab() {
                     <Badge variant="secondary" className="font-mono">
                       {c.id}
                     </Badge>
-                    {!routed.has(c.id) && (
-                      <Badge variant="outline" dot="warning">
-                        没有规则发往它
-                      </Badge>
-                    )}
                   </ItemTitle>
                   <ItemDescription className="truncate font-mono text-xs">
                     {c.type === 'desktop' ? 'notify-send, 发到宿主的桌面会话' : `${c.method} ${c.urlMasked}`}
@@ -117,7 +111,7 @@ export function ChannelsTab() {
           </div>
         </Section>
       </div>
-      <Section title="发送记录" description="每次发送, 跳过 (免打扰, 限流) 与失败都在这里">
+      <Section title="发送记录" description="每次发送, 跳过 (限流, 去重) 与失败都在这里">
         <EventList events={history} loading={ev.loading} error={ev.error} empty="还没有发过通知" />
       </Section>
     </div>

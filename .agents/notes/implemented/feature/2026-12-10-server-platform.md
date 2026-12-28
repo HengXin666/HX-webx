@@ -48,18 +48,20 @@ Docker 的 restart policy 不会因 unhealthy 重启容器, 它只让 `docker ps
 - `POST /api/services/:name/redeploy {pull?}`: `git pull --ff-only` → preStart → 停止 → 启动 (跳过 preStart)。
   **构建在停止之前**: 构建失败时旧实例原样在跑。每步一条 `deploy.step`, 首尾 `deploy.started` / `deploy.finished`, 失败发 `deploy.failed`。
 
-### 四、通知: 渠道 + 路由 + 免打扰 + 汇总 + 已读游标 (notifyConfig.ts, notifyHub.ts, routes/notify.ts)
+### 四、通知: 渠道 + 汇总 + 已读游标 (notifyConfig.ts, notifyHub.ts, routes/notify.ts)
 
 - 渠道: 固定的 `desktop` (原 Notifier) 加任意个通用 webhook (url, method, headers, JSON body 模板), ntfy / Telegram / Gotify 都是一个模板。
-- 路由规则: `kinds x minLevel -> channels`, kind 支持 `*` 与 `service.*` 前缀。默认配置 = 以前的行为 (一切发桌面)。
-- 免打扰: 时段内不发 (可选放行 error), 但照样写 `notify.skipped` 事件; 按 IANA 时区算, 因为容器默认 UTC。
+- 每个启用的渠道都收警告与错误级告警; 路由规则和免打扰已删除 (实机从没离开默认值), 见 .agents/notes/implemented/feature/2026-12-10-webx-run.md。
 - 被每分钟上限丢掉的条数记在渠道上, 下一条送达的通知附一行汇总。Notifier 的返回值多了 `rateLimited`。
 - 面板内通知中心: 未读 = 已读游标之后的 warn/error 事件 (去掉 notify.* 与逐步的 deploy.step); 游标存 `data/notify.json`, 只进不退。启动时从最近 7 天的事件文件装回最多 200 条, 之后订阅 EventStore。
 - webhook 的 url 与 header 值 GET 时一律掩码; PUT 省略 url 或写 `***` 表示沿用。`notify.json` 以 0600 落盘。
 - 记账只有一处: NotifyHub 为每个渠道的每个结果写一条事件, Watchdog.notify 只是 `hub.dispatch`。
-- 资源告警仍然只进事件流 (见 2026-10-27-resource-monitor.md 的否决); 提醒 (reminders) 仍直调 Notifier, 它们是用户亲手配置的、需要按钮与声音的通知, 不走路由。
+- 资源告警仍然只进事件流 (见 2026-10-27-resource-monitor.md 的否决)。
 
-### 五、自启计划 + 开机报告 + 宿主层状态 (autostartPlan.ts, autostart.ts, hostAutostart.ts, routes/autostartPlan.ts)
+### 五、自启计划 + 开机报告 + 宿主层状态 (已被取代)
+
+这一节已被 .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md 取代: 开机只拉常驻服务, 由看护负责; 下面是当时的设计, 留作否决理由。
+
 
 - 计划 `data/autostart-plan.json` 是有序的 `{kind: group|service, name, delayMs, waitReady, readyTimeoutMs}`。
   `data/autostart.json` 已被"上次结果"占用, 所以计划另起一个文件。

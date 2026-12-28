@@ -1,23 +1,17 @@
-// Pure parts of notification routing: config parsing, masking, quiet hours, rule matching, templates; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
+// Pure parts of notification delivery: config parsing, masking, templates; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import type {
   MaskedChannel,
   NotifyAlert,
   NotifyChannel,
   NotifyConfig,
-  NotifyLevel,
-  QuietHours,
-  RouteRule,
   WebhookChannel,
   WebhookMethod,
 } from './platformTypes.js';
 
 export const MASK = '***';
-const LEVEL_RANK: Record<NotifyLevel, number> = { info: 0, warn: 1, error: 2 };
 const CHANNEL_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const METHODS: WebhookMethod[] = ['POST', 'PUT', 'GET'];
 const MAX_CHANNELS = 16;
-const MAX_RULES = 32;
 const TEMPLATE_KEYS = ['title', 'body', 'level', 'kind', 'service', 'at', 'host'] as const;
 
 export class NotifyConfigError extends Error {
@@ -27,28 +21,13 @@ export class NotifyConfigError extends Error {
   }
 }
 
-/** Current behavior as config: every watchdog alert goes to the desktop */
+/** Every alert goes to every enabled channel; the desktop is on by default */
 export function defaultNotifyConfig(now: number): NotifyConfig {
   return {
     version: 1,
     channels: [{ id: 'desktop', type: 'desktop', name: '桌面通知', enabled: true }],
-    rules: [{ kinds: ['*'], minLevel: 'info', channels: ['desktop'] }],
-    quietHours: { enabled: false, start: '23:00', end: '07:00', timezone: defaultTimezone(), allowErrors: false },
     center: { lastReadAt: now },
   };
-}
-
-function defaultTimezone(): string {
-  return process.env.TZ?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
-function isValidZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-GB', { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 const str = (v: unknown, field: string, max = 200): string => {
@@ -156,49 +135,12 @@ function parseChannels(raw: unknown, prev: NotifyChannel[]): NotifyChannel[] {
   return out;
 }
 
-function parseRules(raw: unknown, channels: NotifyChannel[]): RouteRule[] {
-  if (!Array.isArray(raw)) throw new NotifyConfigError('rules 必须是数组');
-  if (raw.length > MAX_RULES) throw new NotifyConfigError(`rules 最多 ${MAX_RULES} 条`);
-  const ids = new Set(channels.map((c) => c.id));
-  return (raw as Array<Record<string, unknown>>).map((r, i) => {
-    if (typeof r !== 'object' || r === null) throw new NotifyConfigError(`rules[${i}] 必须是对象`);
-    const kinds = r.kinds ?? ['*'];
-    if (!Array.isArray(kinds) || kinds.length === 0 || kinds.some((k) => typeof k !== 'string' || !/^(\*|[a-z_]+(\.[a-z_]+)*(\.\*)?)$/.test(k))) {
-      throw new NotifyConfigError(`rules[${i}].kinds 必须是 '*' / 'service.*' / 'service.circuit_open' 这类字符串数组`);
-    }
-    const minLevel = (r.minLevel ?? 'info') as NotifyLevel;
-    if (!(minLevel in LEVEL_RANK)) throw new NotifyConfigError(`rules[${i}].minLevel 必须是 info / warn / error`);
-    const chans = r.channels;
-    if (!Array.isArray(chans) || chans.some((c) => typeof c !== 'string' || !ids.has(c))) {
-      throw new NotifyConfigError(`rules[${i}].channels 必须是已存在渠道 id 的数组`);
-    }
-    return { kinds: kinds as string[], minLevel, channels: [...new Set(chans as string[])] };
-  });
-}
-
-function parseQuietHours(raw: unknown): QuietHours {
-  if (typeof raw !== 'object' || raw === null) throw new NotifyConfigError('quietHours 必须是对象');
-  const q = raw as Record<string, unknown>;
-  const start = str(q.start ?? '23:00', 'quietHours.start', 5);
-  const end = str(q.end ?? '07:00', 'quietHours.end', 5);
-  if (!HHMM.test(start) || !HHMM.test(end)) throw new NotifyConfigError('quietHours.start / end 必须是 HH:MM');
-  const timezone = q.timezone === undefined ? defaultTimezone() : str(q.timezone, 'quietHours.timezone', 64);
-  if (!isValidZone(timezone)) throw new NotifyConfigError(`quietHours.timezone 不是有效的 IANA 时区: ${timezone}`);
-  return { enabled: q.enabled === true, start, end, timezone, allowErrors: q.allowErrors === true };
-}
-
 /** PUT body over the stored config; omitted sections stay as they are */
 export function applyConfigUpdate(prev: NotifyConfig, body: unknown): NotifyConfig {
   if (typeof body !== 'object' || body === null) throw new NotifyConfigError('请求体必须是对象');
   const b = body as Record<string, unknown>;
   const channels = b.channels === undefined ? prev.channels : parseChannels(b.channels, prev.channels);
-  const ids = new Set(channels.map((c) => c.id));
-  const rules =
-    b.rules === undefined
-      ? prev.rules.map((r) => ({ ...r, channels: r.channels.filter((c) => ids.has(c)) })).filter((r) => r.channels.length > 0)
-      : parseRules(b.rules, channels);
-  const quietHours = b.quietHours === undefined ? prev.quietHours : parseQuietHours(b.quietHours);
-  return { version: 1, channels, rules, quietHours, center: prev.center };
+  return { version: 1, channels, center: prev.center };
 }
 
 /** Load-time parse; anything unreadable falls back to defaults with the read cursor kept */
@@ -208,7 +150,7 @@ export function parseStoredConfig(raw: unknown, now: number): NotifyConfig {
   const lastReadAt = Number((raw as NotifyConfig).center?.lastReadAt);
   const center = { lastReadAt: Number.isFinite(lastReadAt) ? lastReadAt : now };
   try {
-    return { ...applyConfigUpdate({ ...base, rules: [] }, raw), center };
+    return { ...applyConfigUpdate(base, raw), center };
   } catch {
     return { ...base, center };
   }
@@ -229,35 +171,7 @@ export function maskChannel(c: NotifyChannel): MaskedChannel {
   return { ...rest, urlMasked: maskUrl(url), headers: Object.fromEntries(Object.keys(c.headers).map((k) => [k, MASK])) };
 }
 
-function kindMatches(pattern: string, kind: string): boolean {
-  if (pattern === '*') return true;
-  if (pattern.endsWith('.*')) return kind.startsWith(pattern.slice(0, -1));
-  return pattern === kind;
-}
-
-/** Enabled channel ids an alert routes to, in config order */
-export function routeAlert(config: NotifyConfig, alert: Pick<NotifyAlert, 'kind' | 'level'>): string[] {
-  const hit = new Set<string>();
-  for (const rule of config.rules) {
-    if (LEVEL_RANK[alert.level] < LEVEL_RANK[rule.minLevel]) continue;
-    if (!rule.kinds.some((k) => kindMatches(k, alert.kind))) continue;
-    for (const c of rule.channels) hit.add(c);
-  }
-  return config.channels.filter((c) => c.enabled && hit.has(c.id)).map((c) => c.id);
-}
-
-function minutesIn(zone: string, at: number): number {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at);
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  return get('hour') * 60 + get('minute');
-}
-
-export function inQuietHours(q: QuietHours, at: number): boolean {
-  if (!q.enabled) return false;
-  const toMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
-  const start = toMin(q.start);
-  const end = toMin(q.end);
-  if (start === end) return false;
-  const now = minutesIn(q.timezone, at);
-  return start < end ? now >= start && now < end : now >= start || now < end;
+/** Enabled channel ids, in config order: there are no routing rules, every alert goes everywhere enabled */
+export function routeAlert(config: NotifyConfig): string[] {
+  return config.channels.filter((c) => c.enabled).map((c) => c.id);
 }

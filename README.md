@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>本地开发并行跑十几个项目, 各占各的高位端口, 不用记端口</b><br>
-  <sub>Agent 把服务挂到高位端口上并注册一个名字, 你用名字找到它; 起停, 看护, 监控, 开机自启都在同一个面板里</sub>
+  <sub>Agent 一行 <code>webx run</code> 起服务, 端口由面板分配; 你用名字找到它, 起停, 看护, 监控都在同一个面板里</sub>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
   <a href="#截图">截图</a> ·
   <a href="#亮点">亮点</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#开机自启动">开机自启动</a> ·
+  <a href="#开机与常驻">开机与常驻</a> ·
   <a href="#资源占用">资源占用</a> ·
   <a href="#配置">配置</a> ·
   <a href="#架构">架构</a>
@@ -37,71 +37,48 @@
 
 HX-Webx 管的就是这件事:
 
-- **并行不打架**: 本地同时开发多个项目, 每个 Agent 起的服务都落在自己的高位端口上, 不碰常用服务, 也不碰别人的
-- **端口异化**: 约定 Agent 不用 3000 / 5173 / 8080 这类默认端口, 起服务前先问面板这个端口有没有人占
-- **用名字, 不用端口**: 服务注册成 `my-api`, 之后 `/proxy/my-api/` 直达, 服务列表里一眼看到它在哪个目录, 哪个端口, 在不在线
-- **Agent 只需要知道面板在**: 把面板的接入提示词或 [接入文档](docs/AI-INTEGRATION.md) 交给 Agent, 它自己查端口, 注册; 临时服务带 TTL 到期自动下线, 长期服务注册成可一键起停的托管服务
+- **端口异化**: Agent 不挑端口, 也不用 3000 / 5173 / 8080 这类默认端口; 面板从 20000-39999 里给每个服务分配一个专属端口, 同名服务永远拿回同一个
+- **名字代替端口**: 服务叫 `blog-web`, 之后 `/proxy/blog-web/` 直达; 地址簿把每个在监听的端口对到一个名字, 落在默认端口上的标成 "该异化"
+- **Agent 只需要知道面板在**: 一条 `webx run <名字> -- <命令>`, 注册, 分配端口, 启动, 等就绪一次做完; 不用读 token, 不用查端口, 不用配组
+- **按项目自动分组**: 同一个 git 仓库下的服务自动归为一个项目, 前端 + 后端不用再手动编组
+- **面板起的进程有人看护**: 崩溃自动拉起, 连崩熔断; 标成 "常驻" 的服务开机就起, 崩了一直重试
 
 作者这台机器上注册了 42 个服务, 没有一个占着 3000, 5173 或 8080
 
 ## 给 Agent 的三条命令
 
-面板在 Docker 部署时是 `http://localhost:36000`, 不用 Docker 直接跑时是 `http://localhost:3000`; 脚本和 Agent 用宿主上的 `~/.hxwebx/agent-token` 认证
+`scripts/install-autostart.sh` 把 `webx` 装到 `~/.local/bin`; 面板把自己的地址写到 `~/.hxwebx/url`, token 写到 `~/.hxwebx/agent-token`, CLI 自己读
 
 ```bash
-TOKEN=$(cat ~/.hxwebx/agent-token); H="Authorization: Bearer $TOKEN"
-
-# 1. 选一个高位端口, 先问有没有人占 (注册表 + 系统进程都查)
-curl -s localhost:36000/api/ports/28420 -H "$H"          # data.used=false 才用
-
-# 2. 服务起来后注册; 临时服务带 ttlMs, 长期服务带 workdir + startCommand 交给面板托管
-curl -s -X POST localhost:36000/api/services -H "$H" -H 'Content-Type: application/json' \
-  -d '{"name":"my-api","port":28420,"healthPath":"/healthz","ttlMs":3600000}'
-
-# 3. 之后只用名字
-curl -s localhost:36000/proxy/my-api/
+webx run blog-web -- npm run dev -- --port $PORT --host 127.0.0.1   # 在当前目录注册并启动, 端口由面板分配
+webx ls                                                             # 名字, 端口, 状态, 项目
+webx stop blog-web        # 先 SIGTERM, 超时 SIGKILL        webx rm blog-web   # 停止并注销
 ```
+
+返回里有直连 `url`, 代理地址, 日志地址和 `project`; 同名再 `run` 一次: 命令没变且在跑就直接返回, 变了就按原端口重启。起不来时返回日志尾巴, 多半是命令没用 `$PORT`
 
 背后的机制:
 
-| 说法                | 实际做的事                                                                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 端口避让            | `GET /api/ports/:port` 同时查注册表和宿主上监听该端口的进程, 返回 `used`, 占用的服务和进程; 面板里也有 `/monitor/ports` 可以手查   |
-| 临时挂载            | 注册时带 `ttlMs`, 距上次注册超过 TTL 自动移除注册项, 代理随之 404, 同名再 POST 一次就续期; 不带或为 0 即长期                       |
-| 长期托管            | 带 `workdir` + `startCommand` 的注册项能在面板上起停, 看日志, 崩溃自动拉起, 开机自启                                               |
-| 用名字访问          | `/proxy/<name>/...` 反代到注册的主机和端口, 支持 WebSocket; `GET /api/services` 列出全部服务和在线状态                             |
-| 让 Agent 知道这一切 | 面板 `设置 → AI 接入` (`/settings/ai`) 和服务页都能一键复制接入提示词; 完整契约在 [docs/AI-INTEGRATION.md](docs/AI-INTEGRATION.md) |
-
-面板不替你分配端口: 选哪个高位端口由 Agent 决定, 面板负责告诉它这个端口是否空着, 并记住它是谁的
+| 说法                | 实际做的事                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 端口分配            | `POST /api/run` 跳过已登记和正在监听的端口, 从 `HX_WEBX_PORT_RANGE` (默认 20000-39999) 挑第一个空闲的; 注入 `PORT`, 命令里的 `{port}` 也替换 |
+| 名字是身份          | 同名服务沿用原端口; `/proxy/<name>/...` 反代到它, 支持 WebSocket; `GET /api/ports` 是地址簿                                                  |
+| 就绪判定            | 对 `/` (或 `healthPath`) 收到任何 500 以下的回应就算在线, 不用为了探活凑一个静态路径                                                         |
+| 项目                | `cwd` 的 git 根目录名就是项目, 可以手动覆盖; 服务列表按项目分组                                                                              |
+| 让 Agent 知道这一切 | 面板 `设置 → AI 接入` 一键复制提示词; 30 行的契约在 [docs/AI-INTEGRATION.md](docs/AI-INTEGRATION.md); 没有 CLI 时直接 `POST /api/run`         |
 
 ## 截图
 
-真实运行中的面板, 这台机器上注册了 42 个服务
+真实运行中的面板, 这台机器上注册了 42 个服务 (截图来自上一版界面, 侧边栏收成 服务 / 地址簿 / 事件 / 设置 四项后待更新)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/readme/screens/overview-dark.webp" alt="总览: 需要处理的事, 运行状态, 服务组"></td>
     <td width="50%"><img src="docs/assets/readme/screens/services-light.webp" alt="服务列表: 按状态筛选, 每张卡一个主操作"></td>
-  </tr>
-  <tr>
-    <td align="center">总览</td>
-    <td align="center">服务</td>
-  </tr>
-  <tr>
     <td width="50%"><img src="docs/assets/readme/screens/services_hark2api_overview-dark.webp" alt="服务详情: 访问地址, 部署信息, 状态"></td>
-    <td width="50%"><img src="docs/assets/readme/screens/monitor_resources-dark.webp" alt="资源监控: CPU, 内存, 流量曲线与逐服务占用"></td>
   </tr>
   <tr>
+    <td align="center">服务</td>
     <td align="center">服务详情 <code>/services/:name/overview</code></td>
-    <td align="center">资源监控</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/assets/readme/screens/autostart-light.webp" alt="自启动计划: 按顺序拉起服务组与单个服务, 逐项延时与等就绪"></td>
-    <td width="50%"><img src="docs/assets/readme/screens/notifications-light.webp" alt="通知渠道: 桌面通知, webhook 模板与发送记录"></td>
-  </tr>
-  <tr>
-    <td align="center">自启动计划 <code>/autostart/plan</code></td>
-    <td align="center">通知渠道 <code>/notifications/channels</code></td>
   </tr>
 </table>
 
@@ -109,16 +86,15 @@ curl -s localhost:36000/proxy/my-api/
 
 ### 一键起停与重新部署
 
-- **托管起停**: 在 `workdir` 下执行 `startCommand`, 以端口探通为就绪判据; 停止只作用于面板自己拉起的进程组, 你在终端手起的服务它不碰
-- **部署字段**: 注册项可带 `env`, `preStart` (如 `npm ci && npm run build`), 停止与就绪超时
+- **托管起停**: 在项目路径下执行启动命令, 以端口应答为就绪判据; 每个服务只有两个动作: `停止` (先 SIGTERM, 宽限期后 SIGKILL; 外部服务按端口停) 和 `移除` (停止 + 注销)
+- **新建只要 3 个字段**: 名字, 启动命令, 项目路径; 端口自动分配, 其余 (环境变量, `preStart`, 超时, 健康检查路径) 收在 "高级" 里
 - **一键重新部署**: 可选 `git pull --ff-only`, 跑 `preStart`, 再重启; 构建在停止之前, 构建失败时旧实例继续服务; 每一步的结果都记进事件流
-- **服务组**: 前端 + 后端编成一组, 按序启动并逐个等就绪, 反序停止
-- **终止与杀死**: 按端口反查进程发 `SIGTERM` 或 `SIGKILL`; 杀进程不删注册项, 卡片留着, 可以直接再启动
+- **外部服务**: 别人起的端口在地址簿里点 "登记为外部服务", 起个名字, 面板只做书签, 代理和在线状态
 
 ### 崩溃看护
 
 - 面板托管的服务异常退出后自动重启; 60 秒内连崩 3 次熔断冷却, 反复熔断自动停用看护并告警
-- 用户点过 "停止" 的服务永不回拉; 标为基建的服务永不放弃
+- 用户点过 "停止" 的服务永不回拉; 常驻服务永不放弃
 - 启动, 停止, 崩溃, 熔断, 部署, 通知结果逐条落盘成事件流, 按天, 级别, 服务回看
 
 ### 逐服务资源监控
@@ -129,17 +105,14 @@ curl -s localhost:36000/proxy/my-api/
 
 ### 通知
 
-- **渠道**: 宿主桌面通知 (走桌面会话, 不依赖浏览器开着) + 通用 webhook (ntfy, Telegram 之类用 body 模板接)
-- **路由规则**: 按事件类型和级别发往不同渠道; 崩溃重启, 熔断, 停用, 部署失败, 自启失败都会路由
-- **免打扰时段**: 时段内不发, 可放行 error 级; 被限流丢掉的条数汇总成一行附在下一条里
-- **通知中心**: 面板内未读数与已读游标, 每个渠道一键测试发送
-- **定时提醒**: 比如每 40 分钟提醒喝水, 必须手动关闭, 音效, 内容, 图标可配
+- **渠道**: 宿主桌面通知 (走桌面会话, 不依赖浏览器开着) + 通用 webhook (ntfy, Telegram 之类用 body 模板接); 每个启用的渠道都收警告与错误
+- **通知中心** (`/events/inbox`): 要你动手的事, 加上未读的警告与错误; 被限流丢掉的条数汇总成一行附在下一条里
 
-### 自启计划与开机报告
+### 常驻与开机
 
-- 服务组和单个服务都能进自启计划, 逐项配顺序, 延时, 是否等就绪
-- 每次开机生成一份报告, 逐项写 `started / skipped / failed / partial / not_ready / missing`; 端口已被占时, 健康检查通过记跳过 (不抢), 不通记失败
-- 面板直接显示宿主层状态: Docker 是否 enabled, 容器 restart policy 对不对, 不对就给出修复脚本
+- 一个开关: 常驻的服务在面板启动时由看护统一拉起, 崩溃后无限退避重试; 不常驻的照常熔断
+- 进程经 `systemd-run --user --scope` 移出容器 cgroup, 重建面板容器不再带走正在开发的服务, 新面板起来直接接管还活着的 PID
+- 每次开机写 `boot.started` 和 `boot.finished` 两条事件, 在事件页按 "开机" 类别回看
 
 ### 低占用
 
@@ -149,7 +122,7 @@ curl -s localhost:36000/proxy/my-api/
 
 ### 深链接
 
-- 每个视图都有自己的 URL: `/services/:name/{overview|logs|config|resources|events}`, `/monitor/ports`, `/notifications/rules`, `/autostart/boots` 等, 硬刷新, 前进后退, 发给别人都能直达
+- 四个页面, 每个视图都有自己的 URL: `/services/:name/{overview|logs|config|resources|events}`, `/ports?q=8080`, `/events/inbox`, `/settings/notifications` 等, 硬刷新, 前进后退, 发给别人都能直达; 旧地址自动跳到新位置
 - 前端只用 [HX-UI](https://github.com/HengXin666/HX-UI) 组件
 
 ### 认证与反向代理
@@ -180,7 +153,7 @@ npm run setup && npm run build && npm start
 
 开发模式: `npm run dev:server` + `npm run dev:web` (Vite 把 `/api` 与 `/proxy` 代理到 3000)
 
-## 开机自启动
+## 开机与常驻
 
 开机链路有两层, 缺一层就不会发生:
 
@@ -188,21 +161,17 @@ npm run setup && npm run build && npm start
 机器开机
  └─ systemd 拉起 Docker              (docker 服务需要 enabled)
      └─ 容器 hx-webx 自动启动         (restart: unless-stopped)
-         └─ 面板就绪后按自启计划编排  (不挡面板可用, 开机有宽限期)
-             └─ 逐项拉起, 写一份开机报告
+         └─ 面板就绪后看护拉起所有常驻服务 (有几秒宽限期, 还活着的直接接管)
 ```
 
-宿主层没就绪时, 在宿主上跑 `scripts/install-autostart.sh` (幂等, 不会重启容器)
-
-从下往上排查:
+宿主层没就绪时, 在宿主上跑 `scripts/install-autostart.sh` (幂等, 不会重启容器; 顺带安装 `webx` CLI)
 
 ```bash
 systemctl is-enabled docker                                       # 应为 enabled
 docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hx-webx    # 应为 unless-stopped
-curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer $(cat ~/.hxwebx/agent-token)"
 ```
 
-面板的自启动视图里能看到计划, 每次开机的报告, 宿主层状态, 还能 "现在跑一轮" 验证配置, 不用重启容器
+想让某个服务开机就起: 服务卡片上打开 "常驻", 或 `webx run <名字> --pin -- ...`
 
 ## 资源占用
 
@@ -224,7 +193,7 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 | --------------------------------------- | ------------------------------ | --------------------------------------------- |
 | `PORT`                                  | `3000` (compose 里 `36000`)    | 监听端口                                      |
 | `OPEN_BROWSER`                          | `true`                         | 启动时打开浏览器, 容器里设 `false`            |
-| `KILL_ENABLED`                          | `true`                         | `false` 禁用终止 / 杀死接口                   |
+| `KILL_ENABLED`                          | `true`                         | `false` 禁用启动 / 停止接口                   |
 | `HX_WEBX_DATA_DIR`                      | `<项目根>/data`                | 注册表, 运行态, 日志, 事件的目录              |
 | `HX_WEBX_HOST_UID` / `HX_WEBX_HOST_GID` | `1000`                         | 面板启动服务时降权到的宿主用户                |
 | `HX_WEBX_HOST_HOME`                     | 宿主用户的家目录               | 注入给子进程的 `HOME`, `setpriv` 不会自动改它 |
@@ -233,9 +202,10 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 | `HX_WEBX_AUTH_USER`                     | `admin`                        | 管理员用户名                                  |
 | `HX_WEBX_AUTH_PASSWORD`                 | 随机生成                       | 显式指定管理员口令                            |
 | `HX_WEBX_HOST_TOKEN_PATH`               | `~/.hxwebx/agent-token` (宿主) | agent token 写到哪里                          |
-| `HX_WEBX_AUTOSTART`                     | `true`                         | `false` 完全关掉自启编排                      |
-| `HX_WEBX_AUTOSTART_SELF`                | `0`                            | 是否允许把面板自己当成可自启的服务            |
-| `HX_WEBX_SELF_SERVICE`                  | 空                             | 显式指定哪个注册名是面板自己                  |
+| `HX_WEBX_PORT_RANGE`                    | `20000-39999`                  | 新服务的端口分配段                            |
+| `HX_WEBX_AUTOSTART`                     | `true`                         | `false` 开机时不拉起常驻服务                  |
+| `HX_WEBX_ESCAPE_CGROUP`                 | `1`                            | `0` 让托管进程留在容器 cgroup 里              |
+| `HX_WEBX_WRITE_URL`                     | `1`                            | `0` 不把面板地址写到 `~/.hxwebx/url`          |
 | `HX_WEBX_WATCHDOG`                      | `true`                         | `false` 关闭崩溃看护                          |
 | `HX_WEBX_RESOURCES`                     | `true`                         | `false` 关闭资源监控                          |
 
@@ -243,12 +213,12 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 
 ```
 浏览器 ──> 面板 (React + HX-UI) ──> /api ─┐
-AI / 脚本 ──────── Bearer token ──> /api ─┤
-                                          ├─ 注册表 / 服务组 / 运行态   data/*.json
+webx CLI / 脚本 ── Bearer token ──> /api ─┤
+                                          ├─ 注册表 / 运行态 / 端口分配   data/*.json
                                           ├─ 起停 / 重新部署: nsenter 进宿主命名空间 + setpriv 降权
                                           ├─ 看护 / 健康检查 / 资源与流量采样
-                                          ├─ 事件流 + 通知路由 (桌面, webhook)
-                                          ├─ 自启计划 + 开机报告
+                                          ├─ 事件流 + 通知 (桌面, webhook)
+                                          ├─ 常驻服务开机拉起
                                           └─ /proxy/<name>/* 反代 + 凭据代填 ──> 本地服务
 ```
 
@@ -256,14 +226,16 @@ AI / 脚本 ──────── Bearer token ──> /api ─┤
 | ------------------------ | ------------------------------------------------------------------------- |
 | `server/`                | Node + Express + TypeScript 服务端                                        |
 | `web/`                   | React 19 + Vite + HX-UI 面板                                              |
-| `docs/AI-INTEGRATION.md` | 给 AI 与脚本的接入手册: 接口速查, 端口避让, 起停语义, 可直接复制的 `curl` |
+| `docs/AI-INTEGRATION.md` | 给 Agent 的接入说明: 端口异化, 三条命令, HTTP 速查                       |
+| `scripts/webx`           | Agent 用的 CLI, bash + curl 的薄壳                                        |
 | `.agents/notes/`         | 决策记录: 每个设计为什么是这个形状, 放弃了什么                            |
 
 开发命令和协作约定见 [AGENTS.md](AGENTS.md)
 
 ## 已知限制
 
-- 端口不自动分配也不预留: 面板只回答 "这个端口此刻空不空", 选哪个高位端口由 Agent 自己定; 两个 Agent 恰好同时查同一个端口仍可能撞上, 各自选不同的高位区间就能避开
-- 面板内置的接入提示词只要求 "端口被占就换", 没写 "避开默认端口"; 想让 Agent 一开始就用高位端口, 在提示词后补一句
-- 面板拉起的进程与容器同属一个 cgroup, `docker restart` 会一起带走它们, 由自启计划重新拉起; 需要完全独立存活的服务仍应交给 systemd
-- 崩溃看护只接管面板启动过的服务; 终端里手起再注册进来的服务, 崩了不会被拉起
+- 端口只对新服务自动分配: 已有的 42 个服务保持原端口不动, 地址簿把其中落在默认端口上的标成 "该异化", 要换由你决定
+- 显式传 `--port` 仍然允许 (对接必须固定端口的外部回调), 落在默认端口上只给提醒不拒绝
+- 移出容器 cgroup 依赖宿主用户的 systemd (`loginctl enable-linger`); 没有时退回容器 cgroup, `docker restart` 会带走托管进程, 由常驻拉起
+- 崩溃看护只接管面板启动过的服务; 登记的外部服务崩了不会被拉起
+- 健康检查只看 HTTP 能不能应答; 不说 HTTP 的服务 (纯 TCP, gRPC) 会一直显示离线

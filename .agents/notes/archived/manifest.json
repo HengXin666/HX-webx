@@ -1,6 +1,8 @@
 {
   "version": 1,
   "files": {
-    "feature/2026-10-05-critical-services-never-give-up.md": "sha256:14915958df71cf59b8730fd6d4df71c0927bfbe43778ed173337e57061569cd1"
+    "feature/2026-09-15-service-groups-and-autostart.md": "sha256:ded9616a05bbc93468eca76222a0cfb297265d10fdf6adb5a0370d82971114c4",
+    "feature/2026-10-05-critical-services-never-give-up.md": "sha256:14915958df71cf59b8730fd6d4df71c0927bfbe43778ed173337e57061569cd1",
+    "feature/2026-10-05-scheduled-reminders.md": "sha256:f89bdf6d64622b677c0026054b6ee5d1562c50d25e4b4bf70afafcaebe309384"
   }
 }

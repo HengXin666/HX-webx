@@ -1,5 +1,4 @@
 // One aggregated read for the panel; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
-import type { GroupStore } from './groups.js';
 import type { HealthMonitor } from './health.js';
 import type { NotifyHub } from './notifyHub.js';
 import type { Registry } from './registry.js';
@@ -7,12 +6,13 @@ import type { ServiceControl } from './serviceControl.js';
 import { summarizeWatchdog } from './supervisor.js';
 import type { Watchdog } from './watchdog.js';
 import { WATCHDOG_INTERVAL_MS } from './watchdog.js';
-import type { Snapshot, SnapshotAttention, SnapshotGroup, SnapshotService } from './types.js';
+import { portRange } from './portAlloc.js';
+import { projectOf } from './project.js';
+import type { Snapshot, SnapshotAttention, SnapshotProject, SnapshotService } from './types.js';
 
 export interface SnapshotDeps {
   registry: Registry;
   health: HealthMonitor;
-  groups: GroupStore;
   control: ServiceControl;
   watchdog: Watchdog;
   hub: NotifyHub;
@@ -23,7 +23,7 @@ export interface SnapshotDeps {
 }
 
 /**
- * Same sources as /services, /groups, /info and /ops/watchdog, without the
+ * Same sources as /services, /projects, /info and /ops/watchdog, without the
  * fields that move on every read (uptimeSec, lastCheckedAt, recentLog), so that an
  * unchanged system hashes to the same ETag.
  */
@@ -34,19 +34,15 @@ export async function buildSnapshot(d: SnapshotDeps): Promise<Snapshot> {
   const services: SnapshotService[] = list.map((s) => {
     const h = d.health.get(s.name);
     const { recentLog: _log, uptimeSec: _up, ...run } = d.control.buildRunView(s, h.online, { withLog: false });
-    return { ...s, online: h.online, failCount: h.failCount, groups: d.groups.groupsOf(s.name).map((g) => g.name), run };
+    return { ...s, online: h.online, failCount: h.failCount, project: projectOf(d.control.host, s), run };
   });
-  const byName = new Map(services.map((s) => [s.name, s]));
-
-  // Same aggregation as GroupControl.buildGroupView, read from the rows above instead of a second pass over the logs
-  const groups: SnapshotGroup[] = d.groups.list().map((g) => {
-    const members = g.members.map((n) => byName.get(n)).filter((m): m is SnapshotService => m !== undefined);
+  const byProject = new Map<string, SnapshotService[]>();
+  for (const s of services) byProject.set(s.project, [...(byProject.get(s.project) ?? []), s]);
+  const projects: SnapshotProject[] = [...byProject].map(([name, members]) => {
     const runningCount = members.filter((m) => m.run.state === 'running').length;
     return {
-      name: g.name,
-      ...(g.title ? { title: g.title } : {}),
-      order: g.order,
-      members: g.members,
+      name,
+      members: members.map((m) => m.name),
       total: members.length,
       onlineCount: members.filter((m) => m.online).length,
       runningCount,
@@ -80,16 +76,16 @@ export async function buildSnapshot(d: SnapshotDeps): Promise<Snapshot> {
       killEnabled: d.killEnabled,
       launchEnabled: d.killEnabled,
       serviceCount: services.length,
-      groupCount: groups.length,
+      portRange: portRange(),
     },
     services,
-    groups,
+    projects,
     attention,
     watchdog: {
       enabled: (process.env.HX_WEBX_WATCHDOG ?? '1') !== 'false',
       intervalMs: WATCHDOG_INTERVAL_MS,
       ...summarizeWatchdog(d.watchdog.overview()),
     },
-    notifications: { unread: d.hub.unread(), lastReadAt: d.hub.lastReadAt, quietNow: d.hub.quietNow() },
+    notifications: { unread: d.hub.unread(), lastReadAt: d.hub.lastReadAt },
   };
 }

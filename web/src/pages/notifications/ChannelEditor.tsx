@@ -24,7 +24,7 @@ import { PRESETS, TEMPLATE_KEYS, templateError } from './presets';
 
 const MASK = '***';
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const CHANNELS = href({ page: 'notifications', tab: 'channels' });
+const CHANNELS = href({ page: 'settings', section: 'notifications' });
 
 interface Draft {
   id: string;
@@ -34,18 +34,17 @@ interface Draft {
   method: WebhookMethod;
   headers: KvRow[];
   bodyTemplate: string;
-  addRule: boolean;
 }
 
 function draftOf(c: MaskedWebhookChannel | undefined, presetKey: string | null): Draft {
   if (c) {
     // Stored header values are hidden; an empty field keeps the stored one
     const headers = Object.keys(c.headers).map((key) => ({ key, value: '' }));
-    return { id: c.id, name: c.name, enabled: c.enabled, url: '', method: c.method, headers, bodyTemplate: c.bodyTemplate ?? '', addRule: false };
+    return { id: c.id, name: c.name, enabled: c.enabled, url: '', method: c.method, headers, bodyTemplate: c.bodyTemplate ?? '' };
   }
   const p = PRESETS.find((x) => x.key === presetKey) ?? PRESETS[PRESETS.length - 1]!;
   const headers = Object.entries(p.headers).map(([key, value]) => ({ key, value }));
-  return { id: p.id, name: p.name, enabled: true, url: p.url, method: p.method, headers, bodyTemplate: p.bodyTemplate, addRule: true };
+  return { id: p.id, name: p.name, enabled: true, url: p.url, method: p.method, headers, bodyTemplate: p.bodyTemplate };
 }
 
 export function ChannelEditorPage({ id }: { id: string }) {
@@ -168,9 +167,8 @@ function WebhookEditor({ cfg, channel }: { cfg: NotifyConfigView; channel: Maske
       bodyTemplate: d.bodyTemplate,
     };
     const channels = isNew ? [...cfg.channels.map(toChannelInput), next] : cfg.channels.map((c) => (c.id === id ? next : toChannelInput(c)));
-    const rules = isNew && d.addRule ? [...cfg.rules, { kinds: ['*'], minLevel: 'warn' as const, channels: [id] }] : undefined;
     try {
-      await saveNotifyConfig({ channels, ...(rules ? { rules } : {}) }, `已保存渠道 ${next.name}`);
+      await saveNotifyConfig({ channels }, `已保存渠道 ${next.name}`);
     } catch (e) {
       setError((e as Error).message);
       throw e;
@@ -263,11 +261,6 @@ function WebhookEditor({ cfg, channel }: { cfg: NotifyConfigView; channel: Maske
           <Field orientation="horizontal" label="启用">
             <Switch checked={d.enabled} onCheckedChange={(v) => set('enabled', v)} />
           </Field>
-          {isNew && (
-            <Field orientation="horizontal" label="同时加一条规则: 所有警告与错误都发到这里" description="不勾也能之后在「路由规则」里配">
-              <Switch checked={d.addRule} onCheckedChange={(v) => set('addRule', v)} />
-            </Field>
-          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>

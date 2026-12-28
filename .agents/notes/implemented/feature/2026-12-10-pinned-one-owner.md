@@ -52,5 +52,5 @@ boots.jsonl 里 6 个成员全 failed 并按 critical 发了通知。自启配�
 - 系统级 scope (`systemd-run --scope --uid`): 也可行, 但进程会挂在 system.slice 下, 与用户其它开发进程分开,
   且要 root 身份调用; 用户级 scope 与 linger 配合已足够。
 
-Supersedes the autostart half of .agents/notes/implemented/feature/2026-09-15-service-groups-and-autostart.md
+Supersedes the autostart half of .agents/notes/archived/feature/2026-09-15-service-groups-and-autostart.md (its groups half is superseded by .agents/notes/implemented/feature/2026-12-10-webx-run.md)
 and .agents/notes/archived/feature/2026-10-05-critical-services-never-give-up.md.

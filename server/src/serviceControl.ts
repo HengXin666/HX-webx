@@ -16,6 +16,11 @@ import { defaultRespawn, respawnOfRun } from './supervisor.js';
 import { buildRunView } from './runView.js';
 import type { KillByPortResult, KillResult, LaunchResult, LogResult, ManagedRun, RegisteredService, RunView, StopResult } from './types.js';
 
+/** {port} in the command is replaced by the service port; PORT is also in the environment */
+export function commandOf(svc: RegisteredService): string {
+  return (svc.startCommand ?? '').replaceAll('{port}', String(svc.port));
+}
+
 /** preStart is a build step, so it gets minutes rather than the start window */
 export const PRESTART_TIMEOUT_MS = 10 * 60_000;
 
@@ -133,7 +138,7 @@ export class ServiceControl {
     try {
       outcome = spawnService(this.host, {
         workdir: svc.workdir,
-        command: svc.startCommand,
+        command: commandOf(svc),
         logFile,
         env: serviceEnv(svc),
         unit: scopeUnit(svc.name),
@@ -147,7 +152,7 @@ export class ServiceControl {
       pgid: outcome.pgid,
       startedAt: Date.now(),
       logFile,
-      command: svc.startCommand,
+      command: commandOf(svc),
       mode: outcome.mode,
       state: 'running',
       // Read fresh: onLaunchAttempt may have just re-armed a watchdog the previous record had given up on.
@@ -235,6 +240,22 @@ export class ServiceControl {
     }
     this.opts.hooks?.onStopped(svc.name, signal, result.message);
     return { name: svc.name, signal, ok: result.ok, message: result.message, killedPids: [target] };
+  }
+
+  /**
+   * The one stop: the managed process group with SIGTERM then SIGKILL after stopTimeoutMs, or for a
+   * service the panel did not start, whatever listens on its port with the same escalation
+   */
+  async stopAny(svc: RegisteredService): Promise<StopResult> {
+    const run = this.runtime.get(svc.name);
+    if (run && (run.pgid ?? run.pid) !== null && run.state !== 'stopped') return this.stop(svc, 'SIGTERM');
+    let r = await this.killByPort(svc, 'SIGTERM');
+    if (!r.ok && r.results.length > 0) r = await this.killByPort(svc, 'SIGKILL');
+    if (!r.ok && r.results.length === 0) {
+      if (run) this.runtime.patch(svc.name, { stopRequested: true });
+      return { name: svc.name, signal: 'SIGTERM', ok: true, message: r.message ?? '已经不在运行', killedPids: [] };
+    }
+    return { name: svc.name, signal: r.signal, ok: r.ok, message: r.message ?? `已停止端口 ${svc.port} 上的进程`, killedPids: r.results.map((x) => x.pid) };
   }
 
   /**

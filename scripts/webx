@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# webx: run local services through HX-Webx on a panel-chosen high port. Needs curl; jq is optional
+set -euo pipefail
+
+DIR="${HXWEBX_DIR:-$HOME/.hxwebx}"
+BASE="${HXWEBX_URL:-$(cat "$DIR/url" 2>/dev/null || echo http://127.0.0.1:36000)}"
+TOKEN="${HXWEBX_TOKEN:-$(cat "$DIR/agent-token" 2>/dev/null || true)}"
+
+usage() {
+  cat <<'USAGE'
+webx run <name> [--pin] [--port N] -- <command...>   register + start in $PWD; the command must listen on $PORT (or {port})
+webx ls                                              services: name, port, state, url
+webx stop <name> | rm <name> | logs <name> | open <name>
+USAGE
+  exit 2
+}
+
+api() {
+  local method=$1 path=$2 body=${3:-}
+  curl -sS -X "$method" "$BASE/api$path" -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' ${body:+-d "$body"}
+}
+
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' | awk 'BEGIN{ORS="\\n"} {print}' | sed 's/\\n$//'; }
+
+pretty() {
+  if command -v jq >/dev/null 2>&1; then jq "${1:-.}"; else cat; echo; fi
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  run)
+    name=${1:-}; [ -n "$name" ] || usage; shift
+    pin=""; port=""
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+      case "$1" in
+        --pin) pin=',"pinned":true' ;;
+        --port) port=",\"port\":$2"; shift ;;
+        *) usage ;;
+      esac
+      shift
+    done
+    [ "${1:-}" = "--" ] && shift
+    [ $# -gt 0 ] || usage
+    body="{\"name\":\"$(json_str "$name")\",\"cmd\":\"$(json_str "$*")\",\"cwd\":\"$(json_str "$PWD")\"$port$pin}"
+    api POST /run "$body" | pretty '.data // .'
+    ;;
+  ls) api GET /services | pretty '[.data[] | {name, port, state: .run.state, online, project}]' ;;
+  stop) [ -n "${1:-}" ] || usage; api POST "/services/$1/stop" | pretty ;;
+  rm) [ -n "${1:-}" ] || usage; api DELETE "/services/$1" | pretty ;;
+  logs) [ -n "${1:-}" ] || usage; api GET "/services/$1/logs?tail=${2:-200}" | { command -v jq >/dev/null 2>&1 && jq -r '.data.content' || cat; } ;;
+  open)
+    [ -n "${1:-}" ] || usage
+    port=$(api GET "/services/$1" | sed -n 's/.*"port":\([0-9]*\).*/\1/p' | head -1)
+    url="http://127.0.0.1:$port/"; echo "$url"; (xdg-open "$url" >/dev/null 2>&1 &) || true
+    ;;
+  *) usage ;;
+esac

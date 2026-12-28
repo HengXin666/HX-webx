@@ -2,6 +2,8 @@
 
 Status: implemented
 
+Archived: 2026-12-10
+
 ## Problem
 
 自启动那一半已被 .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md 取代; 本篇只剩服务组仍有效。

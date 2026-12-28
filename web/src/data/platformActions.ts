@@ -1,4 +1,4 @@
-// Mutations of notification routing and redeploy; same contract as actions.ts (toast, refetch, rethrow)
+// Mutations of notification channels and redeploy; same contract as actions.ts (toast, refetch, rethrow)
 import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import type {
@@ -7,9 +7,7 @@ import type {
   MaskedChannel,
   NotifyCenterView,
   NotifyConfigView,
-  QuietHours,
   RedeployResult,
-  RouteRule,
 } from '../platformTypes';
 import { enc, send, sendKeepingData } from './api';
 import { CORE, run } from './actions';
@@ -26,8 +24,6 @@ export function toChannelInput(c: MaskedChannel): ChannelInput {
 
 export interface NotifyPatch {
   channels?: ChannelInput[];
-  rules?: RouteRule[];
-  quietHours?: QuietHours;
 }
 
 export const saveNotifyConfig = (patch: NotifyPatch, done: string) =>

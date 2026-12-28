@@ -20,35 +20,32 @@ Status: implemented
 
      | 区 | 路径 |
      | --- | --- |
-     | 总览 | `/overview` |
      | 服务 | `/services`, `/services/new`, `/services/:name/{overview\|logs\|config\|resources\|events}` |
-     | 部署 (服务组) | `/groups`, `/groups/new`, `/groups/:name`, `/groups/:name/edit` |
-     | 监控 | `/monitor/{resources\|watchdog\|ports}` |
-     | 事件 | `/events` |
-     | 通知 | `/notifications/{center\|channels\|rules\|quiet}`, `/notifications/channels/:id` (`new` 为新建 webhook) |
-     | 自启动 | `/autostart` (概览), `/autostart/plan`, `/autostart/boots`, `/autostart/boots/:at` (报告的 epoch 毫秒) |
-     | 提醒 | `/reminders`, `/reminders/new`, `/reminders/:id/edit` |
-     | 设置 | `/settings/{general\|credentials\|ai\|about}` |
+     | 地址簿 | `/ports` |
+     | 事件 | `/events`, `/events/inbox` (通知中心) |
+     | 设置 | `/settings/{general\|notifications\|credentials\|ai\|about}`, `/settings/notifications/:id` (`new` 为新建 webhook) |
 
-   - 筛选, 排序, 展开项, 二次确认进查询串: `?q` `?state` `?group` `?view` `?tail` `?level` `?service` `?day` `?type` `?open` `?sort` `?port` `?edit` `?preset` `?show` `?confirm=<动作>&target=<名字>`; 重新部署的确认框另带 `&pull=1`. 输入框打字用 replace, 其余 push, 所以前进后退按 "一次选择" 走.
-   - 不完整或旧的地址 (`/`, `/services/x`, `/ops`, `/resources`, `/notifications`, `/autostart/overview`, `/autostart/boots/<非数字>`, `/nope`) 用 replace 改写成规范地址, 旧书签继续可用.
+   - 筛选, 排序, 展开项, 二次确认进查询串: `?q` `?state` `?project` `?view` `?advanced` `?register` `?tail` `?level` `?service` `?day` `?type` `?preset` `?show` `?confirm=<动作>&target=<名字>`; 重新部署的确认框另带 `&pull=1`. 输入框打字用 replace, 其余 push, 所以前进后退按 "一次选择" 走.
+   - 不完整或旧的地址 (`/`, `/overview`, `/services/x`, `/groups/*`, `/monitor/ports`, `/monitor/*`, `/notifications/center`, `/notifications/channels/:id`, `/reminders`, `/autostart`, `/nope`) 用 replace 改写成规范地址, 旧书签继续可用.
    - 唯一例外是 Ctrl/Cmd+K 命令面板: 它是跳转工具, 打开状态不是视图.
 2. **数据层**: `web/src/data/store.ts` 是唯一的轮询循环. 视图用 `useResource(key, period)` 订阅键, 没人订阅的键不拉; 一个 `setTimeout` 排到最近一个到期的键; `document.hidden` 时停, 回到前台或窗口获得焦点立即刷新; 60s 无输入后放慢到 15s; 同一请求在途时不重复发, 在途期间被 `invalidate` 的键在回答后仍算过期, 变更不会被一次旧轮询吞掉.
-   - 核心键 (`services` `groups` `info` `watchdog` `notifications` `autostart`) 由 `web/src/data/sources.ts` 的 `planFetch` 合成一次 `GET /api/snapshot`, 带 `If-None-Match`; 304 只推进取数时间, 不发布新值, 订阅者不重绘. `web/src/data/snapshot.ts` 把快照拆成各键, 组的 `membersView` 与 `canStartAll` 按服务端 `buildGroupView` 的同一判据在前端算.
+   - 核心键 (`services` `projects` `info` `watchdog` `notifications`) 由 `web/src/data/sources.ts` 的 `planFetch` 合成一次 `GET /api/snapshot`, 带 `If-None-Match`; 304 只推进取数时间, 不发布新值, 订阅者不重绘. `web/src/data/snapshot.ts` 把快照拆成各键; 项目由服务端从 git 根推出, 前端只按 `project` 分组.
    - 快照为了 ETag 不含 `uptimeSec` / `recentLog`: 运行时长由 `run.startedAt` 算, 需要走动的时钟用 `useNow` (隐藏时不走); 已退出服务的日志尾巴只在它的概览打开时拉 `logs/<名字>?tail=40`.
-   - 页面专属的数据只在页面打开时拉: `/api/info` 全量 (设置 · 关于), `/api/ops/watchdog` 明细 (看护页), `/api/groups` 的说明与来源 (部署页, 编辑组前必须先到), 通知配置 / 中心, 自启计划 / 报告 / 宿主状态. 通知配置另以 10 分钟一次喂 "桌面通知不可用且没有别的渠道" 这条待处理.
+   - 页面专属的数据只在页面打开时拉: `/api/info` 全量 (设置 · 关于), `/api/ports` (地址簿, 侧栏的 "该异化" 数也读它), 通知配置 / 中心. 通知配置另以 10 分钟一次喂 "桌面通知不可用且没有别的渠道" 这条待处理.
    - 变更在 `web/src/data/actions.ts` 与 `platformActions.ts`: 调接口, toast, `invalidate` 受影响的键, 失败时 toast 并抛出, 让确认框 / 按钮也能显示. 重新部署与渠道测试用 `sendKeepingData`: 它们在 502 时也带 `data` (每步结果), 共用的请求函数会丢掉它.
-3. **信息架构**: 侧栏 总览 / 服务 / 部署 (服务组) / 监控 (资源, 看护, 端口) / 事件与通知 (事件, 通知) / 本机 (自启动, 提醒, 设置). 顶栏放面包屑, 命令面板, 在线数, 铃铛 (与总览同一份 attention 清单), 主题.
-   - 每件事一个家: 看护开关只在 `/monitor/watchdog`, 自启只在 `/autostart/plan` (组在计划里 = 组的自启标记, 组表单保存时保留原值), 通知渠道与规则只在 `/notifications/*`, 别处只显示状态并链接过去.
-   - 铃铛显示快照里的未读数, 点开就是 `/notifications/center`, 那里同时列 "需要处理" (与总览同一份 attention); 免打扰时段内顶栏多一个 "免打扰中".
+3. **信息架构**: 侧栏只有 服务 / 地址簿 / 事件 / 设置 四项 (用户: 「一些功能太复杂了, Agent 与人的交互应该更简单」). 资源与看护是服务详情的标签和服务卡片上的状态, 不再单独成页. 顶栏放面包屑, 命令面板, 在线数, 铃铛, 主题.
+   - 每件事一个家: 常驻开关在服务卡片, 表格行和详情页头 (同一个 `PinSwitch`), 通知渠道只在 `/settings/notifications`, 别处只显示状态并链接过去.
+   - 铃铛显示快照里的未读数, 点开就是 `/events/inbox`, 那里同时列 "需要处理"; 服务页顶部在有待处理时也列同一份.
    - 部署字段 (env, preStart, 两个超时) 在服务的配置标签里编辑, 编辑时清空发 `null` (服务端缺省即保留); 重新部署走 `?confirm=redeploy&target=<名字>[&pull=1]`, 结果按步骤留在服务页顶部直到收起.
-   - 总览标题, 侧栏徽章, 铃铛都读 `computeAttention` 一份结果; 看护徽章是其中 `svc:disabled` + `svc:circuit` 的服务数.
-   - 服务卡片: 一个主动作 (启动或停止) + 打开 + 溢出菜单; 停止 / 终止 / 杀死 / 移除走 ConfirmDialog, 移除要输入服务名.
-   - 服务端已有但从无界面的能力补上: 凭据代填 (`/settings/credentials`, 密钥只写不读), 提醒静音, 单个服务与服务组详情.
+   - 服务页的待处理, 服务徽章 (有错误时显示错误数), 铃铛都读 `computeAttention` 一份结果.
+   - 服务按项目分组; 卡片: 一个主动作 (启动或停止) + 打开 + 常驻开关 + 溢出菜单 (日志, 重启, 编辑, 重新部署, 移除); 停止 / 重启 / 移除走 ConfirmDialog, 移除要输入服务名.
+   - 新建服务只有名字, 启动命令, 项目路径三项, 端口由 `/api/ports/allocate` 分配; 其余在 "高级" 折叠里, 展开状态是 `?advanced=1`.
+   - 服务端已有但从无界面的能力补上: 凭据代填 (`/settings/credentials`, 密钥只写不读), 单个服务详情.
 4. **字体**: HX-UI 的等宽栈从拉丁等宽字体直接落到通用 `monospace`, 后者的中文字形在多数系统上是衬线体; `index.css` 用 `@theme inline` 重定义 `--font-mono`, 在通用族之前插入中文无衬线字体.
 5. **组件**: 只用 HX-UI 2.x 的入口 (`@hx/ui/ui/*`, `@hx/ui/data`, `@hx/ui/theme`, `@hx/ui/interactions`), 图标用它依赖的 lucide-react, toast 用 sonner; 二者与 react 在 `vite.config.ts` 里 `dedupe`, 版本锁到 HX-UI 那份, 否则 file: 链接下会出现两份 React / 两个 toast store. 主色从近黑改为强调色 (`index.css` 覆盖 `--primary`), 强调色只提供 indigo / emerald / rose / amber.
 6. **图标**: 一个服务的图标 404 记在 `名字@updatedAt` 上, 本页生命周期内不再请求; 改注册项后再试一次.
-7. **体积**: 监控, 事件, 自启, 提醒, 设置, 表格视图按路由懒加载; 图表 (recharts) 只在资源相关页面加载.
+7. **体积**: 地址簿, 事件, 设置, 表格视图按路由懒加载; 图表 (recharts) 只在服务的资源标签加载.
+8. **品牌**: 吉祥物图标在 `web/public` (svg 优先, ico 兜底, 180 的 apple-touch-icon, manifest 的 192/512); 侧栏和登录页用 `web/src/ui/BrandMark.tsx` 显示它, 服务端 `/favicon.ico` 优先回 ico.
 
 ## Consequences
 

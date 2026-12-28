@@ -1,20 +1,48 @@
-// Unified event stream: orchestration, watchdog, notification, resource and boot events, filtered by query string
+// /events is the unified stream filtered by query string; /events/inbox is the notification center
 import { useMemo } from 'react';
 import { Chip, ChipGroup } from '@hx/ui/ui/chip-group';
 import { Input } from '@hx/ui/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hx/ui/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@hx/ui/ui/tabs';
 import { Search } from 'lucide-react';
-import { useCore } from '../../data/hooks';
+import { useCore, useNotifySummary } from '../../data/hooks';
 import { eventsKey } from '../../data/sources';
 import { useResource } from '../../data/store';
-import { useQuery } from '../../router';
+import { href, type EventTab } from '../../route';
+import { navigate, useQuery } from '../../router';
 import type { OpsEventsResponse } from '../../types';
 import { PageHeader } from '../../ui/kit';
+import { CenterTab } from '../notifications/CenterTab';
 import { CATEGORIES, categoryOf, EventList, LEVEL_LABEL } from './EventList';
 
 const ALL = '__all__';
 
-export function EventsPage() {
+function EventTabs({ tab }: { tab: EventTab }) {
+  const notify = useNotifySummary();
+  return (
+    <Tabs value={tab} onValueChange={(v) => navigate(href({ page: 'events', tab: v as EventTab }))}>
+      <TabsList variant="line">
+        <TabsTrigger value="all">全部事件</TabsTrigger>
+        <TabsTrigger value="inbox">通知中心{notify && notify.unread > 0 ? ` (${notify.unread})` : ''}</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
+export function EventsPage({ tab }: { tab: EventTab }) {
+  if (tab === 'inbox') {
+    return (
+      <>
+        <PageHeader title="事件" description="要你处理的事, 以及警告与错误级通知" />
+        <EventTabs tab={tab} />
+        <CenterTab />
+      </>
+    );
+  }
+  return <AllEvents />;
+}
+
+function AllEvents() {
   const [query, setQuery] = useQuery();
   const level = query.get('level') ?? '';
   const service = query.get('service') ?? '';
@@ -80,6 +108,7 @@ export function EventsPage() {
           </Select>
         </div>
       </PageHeader>
+      <EventTabs tab="all" />
       <EventList events={shown} loading={ev.loading} error={ev.error} empty="没有匹配的事件" />
     </>
   );

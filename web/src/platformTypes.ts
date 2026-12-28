@@ -32,14 +32,13 @@ export type RunCore = Omit<RunView, 'recentLog' | 'uptimeSec'>;
 export type SnapshotService = RegisteredService & {
   online: boolean;
   failCount: number;
-  groups: string[];
+  // Derived: the override or the git root of workdir
+  project: string;
   run: RunCore;
 };
 
-export interface SnapshotGroup {
+export interface SnapshotProject {
   name: string;
-  title?: string;
-  order: number;
   members: string[];
   total: number;
   onlineCount: number;
@@ -59,7 +58,7 @@ export interface SnapshotServer {
   killEnabled: boolean;
   launchEnabled: boolean;
   serviceCount: number;
-  groupCount: number;
+  portRange: [number, number];
 }
 
 export interface WatchdogSummary {
@@ -76,14 +75,13 @@ export interface WatchdogSummary {
 export interface NotifySummary {
   unread: number;
   lastReadAt: number;
-  quietNow: boolean;
 }
 
 export interface Snapshot {
   version: 1;
   server: SnapshotServer;
   services: SnapshotService[];
-  groups: SnapshotGroup[];
+  projects: SnapshotProject[];
   attention: { failed: number; degraded: number; offline: number; circuitOpen: number; autoDisabled: number; total: number };
   watchdog: WatchdogSummary;
   notifications: NotifySummary;
@@ -127,25 +125,8 @@ export interface WebhookChannelInput {
 
 export type ChannelInput = DesktopChannel | WebhookChannelInput;
 
-export interface RouteRule {
-  kinds: string[];
-  minLevel: NotifyLevel;
-  channels: string[];
-}
-
-export interface QuietHours {
-  enabled: boolean;
-  start: string;
-  end: string;
-  timezone: string;
-  allowErrors: boolean;
-}
-
 export interface NotifyConfigView {
   channels: MaskedChannel[];
-  rules: RouteRule[];
-  quietHours: QuietHours;
-  quietNow: boolean;
   desktop: { available: boolean; reason?: string; source?: string };
 }
 

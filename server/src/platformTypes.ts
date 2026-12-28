@@ -74,39 +74,16 @@ export type NotifyChannel = DesktopChannel | WebhookChannel;
 export type MaskedWebhookChannel = Omit<WebhookChannel, 'url'> & { urlMasked: string };
 export type MaskedChannel = DesktopChannel | MaskedWebhookChannel;
 
-export interface RouteRule {
-  /** Alert kinds: '*', an exact kind, or a prefix ending in '.*' */
-  kinds: string[];
-  minLevel: NotifyLevel;
-  channels: string[];
-}
-
-export interface QuietHours {
-  enabled: boolean;
-  /** HH:MM in timezone; start after end means the window crosses midnight */
-  start: string;
-  end: string;
-  /** IANA zone */
-  timezone: string;
-  /** Let error-level alerts through during quiet hours */
-  allowErrors: boolean;
-}
-
 /** data/notify.json */
 export interface NotifyConfig {
   version: 1;
   channels: NotifyChannel[];
-  rules: RouteRule[];
-  quietHours: QuietHours;
   center: { lastReadAt: number };
 }
 
 /** GET /api/notify/config */
 export interface NotifyConfigView {
   channels: MaskedChannel[];
-  rules: RouteRule[];
-  quietHours: QuietHours;
-  quietNow: boolean;
   desktop: { available: boolean; reason?: string; source?: string };
 }
 
@@ -130,14 +107,14 @@ export interface NotifyCenterView {
 export type SnapshotService = RegisteredService & {
   online: boolean;
   failCount: number;
-  groups: string[];
+  /** Derived project: override or git root of workdir */
+  project: string;
   run: Omit<RunView, 'recentLog' | 'uptimeSec'>;
 };
 
-export interface SnapshotGroup {
+/** Services sharing a project, the unit shown together and started together */
+export interface SnapshotProject {
   name: string;
-  title?: string;
-  order: number;
   members: string[];
   total: number;
   onlineCount: number;
@@ -169,7 +146,7 @@ export interface SnapshotServer {
   killEnabled: boolean;
   launchEnabled: boolean;
   serviceCount: number;
-  groupCount: number;
+  portRange: [number, number];
 }
 
 /** GET /api/snapshot */
@@ -177,7 +154,7 @@ export interface Snapshot {
   version: 1;
   server: SnapshotServer;
   services: SnapshotService[];
-  groups: SnapshotGroup[];
+  projects: SnapshotProject[];
   attention: SnapshotAttention;
   watchdog: {
     enabled: boolean;
@@ -189,5 +166,5 @@ export interface Snapshot {
     disabled: number;
     totalAutoRestarts: number;
   };
-  notifications: { unread: number; lastReadAt: number; quietNow: boolean };
+  notifications: { unread: number; lastReadAt: number };
 }
