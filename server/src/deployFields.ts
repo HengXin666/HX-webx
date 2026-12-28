@@ -10,6 +10,7 @@ const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const ENV_MAX_KEYS = 64;
 const ENV_MAX_VALUE = 4096;
 const PRESTART_MAX = 4000;
+const PORTS_MAX = 16;
 const TIMEOUT_MAX_MS = 600_000;
 /** Names the launcher owns; a service env must not override them */
 const RESERVED_ENV = new Set(['HX_WEBX_SERVICE', 'HX_WEBX_LAUNCHED_FROM']);
@@ -21,7 +22,7 @@ export class DeployFieldError extends Error {
   }
 }
 
-function parseEnv(raw: unknown): Record<string, string> | undefined {
+export function parseEnv(raw: unknown): Record<string, string> | undefined {
   if (raw === null) return undefined;
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new DeployFieldError('env 必须是 { 变量名: 字符串 } 对象');
   const entries = Object.entries(raw as Record<string, unknown>);
@@ -37,15 +38,24 @@ function parseEnv(raw: unknown): Record<string, string> | undefined {
   return entries.length > 0 ? out : undefined;
 }
 
-function parsePreStart(raw: unknown): string | undefined {
+export function parseCommand(field: string, raw: unknown): string | undefined {
   if (raw === null) return undefined;
-  if (typeof raw !== 'string') throw new DeployFieldError('preStart 必须是字符串命令');
+  if (typeof raw !== 'string') throw new DeployFieldError(`${field} 必须是字符串命令`);
   const cmd = raw.trim();
-  if (cmd.length > PRESTART_MAX) throw new DeployFieldError(`preStart 超过 ${PRESTART_MAX} 字符`);
+  if (cmd.length > PRESTART_MAX) throw new DeployFieldError(`${field} 超过 ${PRESTART_MAX} 字符`);
   return cmd || undefined;
 }
 
-function parseTimeout(field: string, raw: unknown, min: number): number | undefined {
+export function parsePorts(raw: unknown): number[] | undefined {
+  if (raw === null) return undefined;
+  if (!Array.isArray(raw)) throw new DeployFieldError('ports 必须是端口数组');
+  if (raw.length > PORTS_MAX) throw new DeployFieldError(`ports 最多 ${PORTS_MAX} 个`);
+  const out = raw.map((v) => Number(v));
+  if (out.some((n) => !Number.isInteger(n) || n < 1 || n > 65535)) throw new DeployFieldError('ports 里每项必须是 1-65535 的整数');
+  return out.length > 0 ? [...new Set(out)] : undefined;
+}
+
+export function parseTimeout(field: string, raw: unknown, min: number): number | undefined {
   if (raw === null) return undefined;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < min || n > TIMEOUT_MAX_MS) {
@@ -65,9 +75,11 @@ export function parseDeployFields(body: DeployFieldsInput, prev: RegisteredServi
   // Keys stay present when undefined: Registry.register spreads over the previous entry, so a missing key would resurrect it
   return {
     env: pick('env', parseEnv),
-    preStart: pick('preStart', parsePreStart),
+    preStart: pick('preStart', (raw) => parseCommand('preStart', raw)),
     stopTimeoutMs: pick('stopTimeoutMs', (raw) => parseTimeout('stopTimeoutMs', raw, 0)),
     readyTimeoutMs: pick('readyTimeoutMs', (raw) => parseTimeout('readyTimeoutMs', raw, 500)),
+    ports: pick('ports', parsePorts),
+    rollbackCommand: pick('rollbackCommand', (raw) => parseCommand('rollbackCommand', raw)),
   };
 }
 

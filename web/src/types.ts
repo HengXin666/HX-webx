@@ -58,6 +58,7 @@ export interface RunView {
   note?: string;
   recentLog: string;
   respawn?: RespawnState;
+  operation?: { kind: string; startedAt: number };
 }
 
 // The panel reads services from /api/snapshot, which leaves out uptimeSec, lastCheckedAt and recentLog

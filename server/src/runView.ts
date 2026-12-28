@@ -15,6 +15,7 @@ export interface RunViewContext {
   host: HostContext;
   killEnabled: boolean;
   logFileFor(name: string): string;
+  operation?(name: string): { kind: string; startedAt: number } | undefined;
 }
 
 export function buildRunView(
@@ -52,8 +53,10 @@ export function buildRunView(
   }
 
   const running = state === 'running';
+  const operation = ctx.operation?.(svc.name);
   let startBlockedReason: string | undefined;
-  if (!ctx.killEnabled) startBlockedReason = '服务端已禁用启动（KILL_ENABLED=false）';
+  if (operation) startBlockedReason = `正在进行计划操作 ${operation.kind}`;
+  else if (!ctx.killEnabled) startBlockedReason = '服务端已禁用启动（KILL_ENABLED=false）';
   else if (ctx.host.mode === 'unavailable') startBlockedReason = ctx.host.reason;
   else if (!configured) {
     startBlockedReason = !svc.startCommand?.trim() ? '未配置启动命令：编辑注册项补上 startCommand' : '未配置项目路径：编辑注册项补上 workdir';
@@ -86,5 +89,6 @@ export function buildRunView(
     note,
     recentLog,
     ...(respawn ? { respawn } : {}),
+    ...(operation ? { operation: { kind: operation.kind, startedAt: operation.startedAt } } : {}),
   };
 }

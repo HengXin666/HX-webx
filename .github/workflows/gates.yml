@@ -55,6 +55,7 @@ jobs:
           npm run test:notify
           npm run test:migrate
           npm run test:snapshot
+          npm run test:release
 
       - name: Agent Note gates
         run: npm run verify-notes

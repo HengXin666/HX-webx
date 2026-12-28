@@ -52,6 +52,8 @@ export interface ManagedRun {
   daemonized?: boolean;
   /** Crash supervision state, see supervisor.ts */
   respawn?: RespawnState;
+  /** systemd scope the process was launched into, used to tell its port holders from foreign ones */
+  unit?: string;
 }
 
 /** Crash supervision state, persisted with the run so a trip survives a server restart */
@@ -72,7 +74,17 @@ export interface RespawnState {
   /** Set when the watchdog gave up; cleared by the next user start */
   disabledAt?: number;
   disabledReason?: string;
+  /** A foreign process holds a declared port; restarts wait for it instead of counting crashes */
+  portBlocked?: PortBlockedState;
   note?: string;
+}
+
+export interface PortBlockedState {
+  since: number;
+  attempts: number;
+  nextCheckAt: number;
+  /** One line naming each holder: port, pid and command line */
+  holders: string;
 }
 
 /** Run state as the panel shows it; unmanaged means the panel never started this service */
@@ -93,6 +105,8 @@ export interface RunView {
   note?: string;
   recentLog: string;
   respawn?: RespawnState;
+  /** Planned stop, restart or release in flight; the watchdog is paused for it */
+  operation?: { kind: string; startedAt: number };
 }
 
 export interface ServiceRuntime {

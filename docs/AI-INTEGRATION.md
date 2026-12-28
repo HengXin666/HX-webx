@@ -478,8 +478,10 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
 | `preStart` | string | 无 | 每次启动前在 `workdir` 下执行 (如 `npm ci && npm run build`); 输出进服务日志; 非零退出则**不启动**并返回 502, 10 分钟超时; 看护的崩溃重启不跑它 |
 | `stopTimeoutMs` | int 0-600000 | 停止 5000 / 杀死后复核 400 | 停止时 SIGTERM 到 SIGKILL 的宽限; 杀死后等进程退出的上限 |
 | `readyTimeoutMs` | int 500-600000 | 8000 | 启动后等端口就绪的时长 |
+| `ports` | int[] (最多 16) | 无 | `port` 之外服务还会绑定的端口 (如后端端口); 启动前检查, 被别的进程占着就拒绝启动 (409, 写明 PID 和命令行) |
+| `rollbackCommand` | string | 无 | 发布失败时在 `workdir` 下执行 (如恢复备份), 之后再拉起旧命令; 见下面的「发布」 |
 
-这四个字段在 PUT 里**缺省 = 保留原值, `null` = 清除** (与其余字段的"缺省即清空"不同, 防止老客户端编辑一次就把 env 丢掉)。
+这些字段在 PUT 里**缺省 = 保留原值, `null` = 清除** (与其余字段的"缺省即清空"不同, 防止老客户端编辑一次就把 env 丢掉)。
 `env` 会原样出现在 `GET /api/services` 里, 不要放真正的秘密。
 
 **重新部署** `POST /api/services/:name/redeploy`, 体 `{ "pull"?: boolean }`:
@@ -495,6 +497,8 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
              { "step": "start", "ok": true, "durationMs": 1200, "message": "已启动 (PID 123, 900ms 就绪)" } ] } }
 ```
 
+**端口预检, 计划重启与发布** (`POST /api/services/:name/restart`, `POST /api/services/:name/release`): 见 [RELEASE.md](RELEASE.md)。
+
 **聚合快照** `GET /api/snapshot`: 面板一次拿全 (服务 + 运行态, 组汇总, 待关注计数, 看护汇总, 未读通知数, 服务端信息, 上次自启)。
 带强 ETag, 请求头 `If-None-Match` 命中时回 **304 无体**。为了让 ETag 只在真变化时变, 行里不含 `uptimeSec` / `lastCheckedAt` / `recentLog` (用 `run.startedAt` 自己算运行时长, 日志走 `/logs`)。
 `data` 形状: `{ version: 1, server, services[], groups[], attention: { failed, degraded, offline, circuitOpen, autoDisabled, total }, watchdog, notifications: { unread, lastReadAt, quietNow }, autostart: { enabled, planItems, lastBoot } }`。
@@ -506,7 +510,7 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
 | GET | `/api/notify/config` | `{ channels, rules, quietHours, quietNow, desktop }`; webhook 的 `url` 不返回, 只给 `urlMasked`, header 值一律 `***` |
 | PUT | `/api/notify/config` | 体 `{ channels?, rules?, quietHours? }`, 缺省的部分不动; webhook 省略 `url` 或 header 值写 `***` 表示沿用已存的值; 校验失败 400 |
 | POST | `/api/notify/channels/:id/test` | 经该渠道发一条测试 (不受路由/免打扰/限流影响); 成功 200, 失败 502 |
-| GET | `/api/notify/center?limit=50` | `{ lastReadAt, unread, items }`, items 是 warn/error 事件 (不含 notify.* 与 deploy.step), 新的在前 |
+| GET | `/api/notify/center?limit=50` | `{ lastReadAt, unread, items }`, items 是 warn/error 事件 (不含 notify.*, deploy.step 与 release.step), 新的在前 |
 | POST | `/api/notify/center/read` | 体 `{ until?: epochMs }`, 已读游标前移到 until (默认现在), 只进不退 |
 
 渠道: `{ id: "desktop", type: "desktop", enabled }` 固定存在; webhook 是

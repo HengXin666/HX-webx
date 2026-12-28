@@ -2,7 +2,9 @@
  * The one owner that brings services up: the boot pass starts pinned services, the 5s loop restarts
  * crashed managed runs as supervisor.ts decides, and every lifecycle action lands in the event log.
  * Restart delays are slept inside the tick, not scheduled, so a stop pressed meanwhile always wins.
- * See .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
+ * A service under a planned operation is skipped, and a foreign port holder pauses restarts instead of tripping the circuit.
+ * See .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md and
+ * .agents/notes/implemented/feature/2026-12-19-graceful-release.md
  */
 import type { EventStore, OpsEventLevel } from './events.js';
 import type { HealthMonitor } from './health.js';
@@ -10,7 +12,9 @@ import type { Notifier } from './notify.js';
 import type { NotifyHub } from './notifyHub.js';
 import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
-import { ServiceError, type LaunchVia, type OpsHooks, type ServiceControl } from './serviceControl.js';
+import { PortConflictError, ServiceError, type LaunchVia, type OpsHooks, type ServiceControl } from './serviceControl.js';
+import { declaredPorts, foreignHolders, type PortHolder } from './portGuard.js';
+import { describeHolders } from './serviceError.js';
 import {
   CIRCUIT_COOLDOWN_MS,
   CRASH_THRESHOLD,
@@ -160,6 +164,7 @@ export class Watchdog implements OpsHooks {
   private async handle(svc: RegisteredService): Promise<boolean> {
     const run = this.deps.runtime.get(svc.name);
     if (!run) return false;
+    if (this.deps.control.ops.get(svc.name)) return false;
     if (run.daemonized && svc.pinned !== true) return false;
 
     let view = this.deps.control.buildRunView(svc, this.deps.health.get(svc.name).online, { withLog: false });
@@ -186,6 +191,8 @@ export class Watchdog implements OpsHooks {
         }
       }
     }
+
+    if (view.state === 'failed' && (await this.portGate(svc))) return true;
 
     const action = this.supervisor.evaluate({ service: svc, view });
     if (!action) return false;
@@ -220,6 +227,51 @@ export class Watchdog implements OpsHooks {
     return true;
   }
 
+  /** True while a foreign process holds a declared port: the exit is not counted and no restart is tried */
+  private async portGate(svc: RegisteredService): Promise<boolean> {
+    const run = this.deps.runtime.get(svc.name);
+    const rs = respawnOfRun(run);
+    if (!run || run.stopRequested || !rs?.enabled || !rs.seenRunning || !svc.startCommand?.trim()) return false;
+    if (rs.disabledAt !== undefined && svc.pinned !== true) return false;
+    if (rs.portBlocked && Date.now() < rs.portBlocked.nextCheckAt) return true;
+    const holders = await foreignHolders(declaredPorts(svc));
+    if (holders.length > 0) {
+      await this.onPortBlocked(svc, holders);
+      return true;
+    }
+    const ended = this.supervisor.clearPortBlocked(svc.name);
+    if (ended) {
+      this.deps.events.append({
+        level: 'info',
+        type: 'service.port_freed',
+        service: svc.name,
+        message: `${svc.name} 的端口已释放, 恢复自动重启`,
+        detail: { blockedSec: Math.round((Date.now() - ended.since) / 1000), attempts: ended.attempts },
+      });
+    }
+    return false;
+  }
+
+  /** One event and one notification per episode; later checks only move the backoff */
+  private async onPortBlocked(svc: RegisteredService, holders: PortHolder[]): Promise<void> {
+    const desc = describeHolders(holders);
+    const { first, nextCheckAt } = this.supervisor.markPortBlocked(svc.name, desc);
+    if (!first) return;
+    this.deps.events.append({
+      level: 'warn',
+      type: 'service.port_blocked',
+      service: svc.name,
+      message: `${svc.name} 的端口被其它进程占用, 暂停自动重启 (不计崩溃): ${desc}`,
+      detail: { holders: desc, pids: holders.map((h) => h.pid).join(','), nextCheckInSec: Math.round((nextCheckAt - Date.now()) / 1000) },
+    });
+    await this.notify('warn', svc.name, {
+      kind: 'service.port_blocked',
+      title: `端口被占用：${svc.name}`,
+      body: `${desc}\n释放端口后看护会自动拉起它`,
+      tag: `hx-webx:port:${svc.name}`,
+    });
+  }
+
   private async restart(svc: RegisteredService, crashCount: number): Promise<void> {
     try {
       const r = await this.deps.control.start(svc, { via: 'watchdog' });
@@ -230,6 +282,7 @@ export class Watchdog implements OpsHooks {
         tag: `hx-webx:restart:${svc.name}`,
       });
     } catch (err) {
+      if (err instanceof PortConflictError) return void (await this.onPortBlocked(svc, err.holders));
       // onStartFailed already logged it. A 409 means another start is in flight, not a crash.
       // Otherwise refresh exitAt so the next tick counts this as a new crash; stopRequested is never touched
       if (err instanceof ServiceError && err.status === 409) return;
@@ -273,7 +326,8 @@ export class Watchdog implements OpsHooks {
 
   onLaunchAttempt(name: string, via: LaunchVia): void {
     if (via === 'watchdog') return;
-    this.supervisor.reset(name, via === 'panel' ? '面板手动启动，看护计数已清零' : '开机拉起，看护计数已清零');
+    const why = { panel: '面板手动启动', boot: '开机拉起', restart: '计划重启', release: '发布' }[via];
+    this.supervisor.reset(name, `${why}，看护计数已清零`);
   }
 
   onLaunched(name: string, via: LaunchVia): void {
@@ -281,12 +335,18 @@ export class Watchdog implements OpsHooks {
     if (via === 'watchdog') {
       this.deps.runtime.patch(name, { respawn: { ...(respawnOfRun(run) ?? adoptedRespawn()), nextDelayMs: 0 } });
     }
-    const by = via === 'watchdog' ? '已由看护自动重启' : via === 'boot' ? '已在开机时拉起（常驻）' : '已由面板启动';
+    const by = {
+      watchdog: '已由看护自动重启',
+      boot: '已在开机时拉起（常驻）',
+      panel: '已由面板启动',
+      restart: '已计划重启',
+      release: '已由发布流程启动',
+    }[via];
     this.deps.events.append({ level: 'info', type: 'service.started', service: name, message: `${name} ${by}`, detail: { via, pid: run?.pid ?? null } });
   }
 
   onStartFailed(name: string, via: LaunchVia, reason: string): void {
-    const what = via === 'watchdog' ? '自动重启失败' : via === 'boot' ? '开机拉起失败' : '启动失败';
+    const what = { watchdog: '自动重启失败', boot: '开机拉起失败', panel: '启动失败', restart: '计划重启失败', release: '发布启动失败' }[via];
     this.deps.events.append({ level: 'error', type: 'service.start_failed', service: name, message: `${name} ${what}: ${reason}`, detail: { via } });
   }
 

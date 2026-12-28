@@ -6,6 +6,8 @@ export interface DeployFields {
   preStart?: string;
   stopTimeoutMs?: number;
   readyTimeoutMs?: number;
+  ports?: number[];
+  rollbackCommand?: string;
 }
 
 // PUT form: omitted keeps the stored value, null clears it

@@ -12,6 +12,10 @@ export interface DeployFields {
   stopTimeoutMs?: number;
   /** How long start waits for the port to answer */
   readyTimeoutMs?: number;
+  /** Ports the service binds besides `port`; start refuses while a foreign process holds any of them */
+  ports?: number[];
+  /** Shell command run in workdir when a release fails, before the previous command is started again */
+  rollbackCommand?: string;
 }
 
 /** Request form: omitted keeps the stored value, null clears it */
@@ -31,6 +35,60 @@ export interface RedeployResult {
   steps: RedeployStep[];
   commit: string | null;
   online: boolean;
+}
+
+/** Body of POST /api/services/:name/release */
+export interface ReleaseRequest {
+  /** New startCommand; omitted keeps the registered one */
+  command?: string;
+  /** Run in workdir with the new env while the live process still serves, such as a build; a failure touches nothing */
+  prepare?: string;
+  /** Run in workdir with the new env after the live process exited and before the new one starts, such as a backup and a migration */
+  preStart?: string;
+  canary?: CanarySpec;
+  /** Overlay on the registered env; null removes a key. Persisted only when the release succeeds */
+  env?: Record<string, string | null>;
+  /** Overrides the registered rollbackCommand for this release */
+  rollbackCommand?: string;
+  /** SIGTERM grace for the live process before SIGKILL */
+  stopTimeoutMs?: number;
+  /** How long the new process gets to answer its health check */
+  readyTimeoutMs?: number;
+  /** How long the new process must stay up and healthy after it first answered */
+  settleMs?: number;
+}
+
+export interface CanarySpec {
+  /** Defaults to the release command; {port} is replaced with the canary port */
+  command?: string;
+  /** Extra env on top of the release env; PORT is set to the canary port and {port} in values is replaced */
+  env?: Record<string, string>;
+  /** May contain {port}; defaults to http://127.0.0.1:{port}<healthPath> */
+  healthUrl?: string;
+  timeoutMs?: number;
+  /** Fixed canary port; omitted picks a free one */
+  port?: number;
+}
+
+export type ReleaseStepName = 'prepare' | 'preStart' | 'canary' | 'stop' | 'start' | 'settle' | 'persist' | 'rollback' | 'restore';
+
+export interface ReleaseStep {
+  step: ReleaseStepName;
+  ok: boolean;
+  durationMs: number;
+  message: string;
+}
+
+export interface ReleaseResult {
+  name: string;
+  ok: boolean;
+  /** Step that failed, when one did */
+  failedStep: ReleaseStepName | null;
+  /** After a failure: the previous version is serving, untouched or restarted */
+  previousRunning: boolean;
+  steps: ReleaseStep[];
+  pid: number | null;
+  canaryPort: number | null;
 }
 
 export type NotifyLevel = OpsEventLevel;
