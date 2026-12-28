@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/assets/readme/banner.svg" width="100%" alt="HX-Webx: 单机本地服务部署监控平台">
+  <img src="docs/assets/hero.svg" width="100%" alt="HX-Webx 单机本地服务部署监控平台: 本地并行跑十几个项目, 用名字找服务, 不用记端口; 看板娘戴着耳麦, 把带名牌的网线一根根插进端口排, 端口上跳着心跳">
 </p>
 
 <p align="center">
   <a href="https://github.com/HengXin666/HX-webx/actions/workflows/gates.yml"><img src="https://github.com/HengXin666/HX-webx/actions/workflows/gates.yml/badge.svg" alt="gates"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/HengXin666/HX-webx?style=flat-square" alt="License"></a>
-  <img src="https://img.shields.io/badge/Node-%E2%89%A520-3fb950?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node >= 20">
+  <img src="https://img.shields.io/badge/Node-%E2%89%A520-3fb950?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node 20+">
   <img src="https://img.shields.io/badge/React-19-58c4ff?style=flat-square&logo=react&logoColor=white" alt="React 19">
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7">
   <img src="https://img.shields.io/badge/UI-HX--UI-ff88ff?style=flat-square" alt="HX-UI">
@@ -18,20 +18,27 @@
 </p>
 
 <p align="center">
-  <a href="#为什么要它">为什么要它</a> ·
-  <a href="#给-agent-的三条命令">Agent 接入</a> ·
-  <a href="#截图">截图</a> ·
-  <a href="#亮点">亮点</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#开机自启动">开机自启动</a> ·
-  <a href="#资源占用">资源占用</a> ·
-  <a href="#配置">配置</a> ·
-  <a href="#架构">架构</a>
+  <img src="docs/assets/readme/screens/overview-dark.webp" width="49%" alt="深色总览: 需要处理的事, 运行状态, 服务组">
+  <img src="docs/assets/readme/screens/services-light.webp" width="49%" alt="浅色服务列表: 按状态筛选, 每张卡一个主操作">
+</p>
+
+<p align="center">
+  <a href="#-为什么要它">为什么要它</a> ·
+  <a href="#-给-agent-的三条命令">Agent 接入</a> ·
+  <a href="#-截图">截图</a> ·
+  <a href="#-亮点">亮点</a> ·
+  <a href="#-架构">架构</a> ·
+  <a href="#-快速开始">快速开始</a> ·
+  <a href="#-开机自启动">开机自启动</a> ·
+  <a href="#-资源占用">资源占用</a> ·
+  <a href="#-配置">配置</a> ·
+  <a href="#-路线图">路线图</a> ·
+  <a href="#-参与贡献">参与贡献</a>
 </p>
 
 ---
 
-## 为什么要它
+## 💡 为什么要它
 
 每个 Agent 起服务都用同一组默认端口: 3000, 5173, 8080; 两个项目一起开发, 第二个就 `EADDRINUSE`; 换个端口能起来, 过两天谁也记不住 `28317` 是哪个项目
 
@@ -44,7 +51,7 @@ HX-Webx 管的就是这件事:
 
 作者这台机器上注册了 42 个服务, 没有一个占着 3000, 5173 或 8080
 
-## 给 Agent 的三条命令
+## 🤖 给 Agent 的三条命令
 
 面板在 Docker 部署时是 `http://localhost:36000`, 不用 Docker 直接跑时是 `http://localhost:3000`; 脚本和 Agent 用宿主上的 `~/.hxwebx/agent-token` 认证
 
@@ -74,7 +81,13 @@ curl -s localhost:36000/proxy/my-api/
 
 面板不替你分配端口: 选哪个高位端口由 Agent 决定, 面板负责告诉它这个端口是否空着, 并记住它是谁的
 
-## 截图
+下面是这三条命令的真实输出: 在容器里从源码起面板 (空数据目录), 本机起一个 `my-api` 再注册, 之后只用名字访问
+
+<p align="center">
+  <img src="docs/assets/terminal.svg" width="100%" alt="终端: 查端口 28420 空着, 注册 my-api 带 ttlMs, 经 /proxy/my-api/ 拿到 hello from my-api, 再查端口已被 my-api 占用且在线">
+</p>
+
+## 📸 截图
 
 真实运行中的面板, 这台机器上注册了 42 个服务
 
@@ -105,7 +118,14 @@ curl -s localhost:36000/proxy/my-api/
   </tr>
 </table>
 
-## 亮点
+## ✨ 亮点
+
+<p align="center">
+  <img src="docs/assets/features.svg" width="100%" alt="九张特性卡: 端口避让, 一键起停与重新部署, 崩溃看护, 逐服务资源监控, 通知与提醒, 自启计划与开机报告, 低占用, 深链接, 认证与反向代理">
+</p>
+
+<details>
+<summary>每一项的细节</summary>
 
 ### 一键起停与重新部署
 
@@ -145,7 +165,7 @@ curl -s localhost:36000/proxy/my-api/
 
 - 面板一次轮询只拉一个聚合快照 `GET /api/snapshot`, 带 ETag, 没变化回 304 无体; 标签页隐藏时暂停轮询
 - 看护巡检只做本地 PID 判定, 不发 HTTP; 停止态的服务只做低频探测且不计失败; 资源采样只采托管且在跑的服务
-- 日志与事件按保留期清理; 实测数字见 [资源占用](#资源占用)
+- 日志与事件按保留期清理; 实测数字见 [资源占用](#-资源占用)
 
 ### 深链接
 
@@ -157,7 +177,47 @@ curl -s localhost:36000/proxy/my-api/
 - 面板有自己的登录, 脚本用 `Authorization: Bearer <agentToken>`; 能访问端口不再等于能在宿主上执行命令
 - 下游服务各有各的认证 (Bearer, Basic, 表单 Cookie), 由反代侧代填, 在面板登录一次即可
 
-## 快速开始
+</details>
+
+## 🧭 架构
+
+<p align="center">
+  <img src="docs/assets/flow.svg" width="100%" alt="数据流: 浏览器面板, Agent 脚本与开机编排进 hx-webx (注册表, 看护, 事件流), 再代理到本地服务, 发出通知, 在宿主上降权起进程">
+</p>
+
+1. **入口**: 浏览器面板 (React 19 + HX-UI) 和 Agent / 脚本都走 `/api`, 脚本用 `Authorization: Bearer <agentToken>`
+2. **注册表**: 服务声明落盘 `data/registry.json`, 面板拉起过的进程落 `data/runtime.json`, 在线状态每 3 秒批量健康检查
+3. **宿主执行**: 起停与重新部署经 `nsenter` 进宿主命名空间, `setpriv` 降权到宿主用户; 看护, 资源与流量采样直读 `/proc` 和 `ss`
+4. **事件与通知**: 启动, 停止, 崩溃, 熔断, 部署, 开机报告都写进事件流, 再按路由规则发往桌面通知或 webhook
+5. **按名字访问**: `/proxy/<name>/*` 反代到注册的主机和端口, 下游认证由反代侧代填
+6. **开机**: systemd 拉起 Docker, 容器 `restart: unless-stopped` 自动起来, 面板就绪后按自启计划编排
+
+<details>
+<summary>原来的 ASCII 架构图</summary>
+
+```
+浏览器 ──> 面板 (React + HX-UI) ──> /api ─┐
+AI / 脚本 ──────── Bearer token ──> /api ─┤
+                                          ├─ 注册表 / 服务组 / 运行态   data/*.json
+                                          ├─ 起停 / 重新部署: nsenter 进宿主命名空间 + setpriv 降权
+                                          ├─ 看护 / 健康检查 / 资源与流量采样
+                                          ├─ 事件流 + 通知路由 (桌面, webhook)
+                                          ├─ 自启计划 + 开机报告
+                                          └─ /proxy/<name>/* 反代 + 凭据代填 ──> 本地服务
+```
+
+</details>
+
+| 路径                     | 作用                                                                      |
+| ------------------------ | ------------------------------------------------------------------------- |
+| `server/`                | Node + Express + TypeScript 服务端                                        |
+| `web/`                   | React 19 + Vite + HX-UI 面板                                              |
+| `docs/AI-INTEGRATION.md` | 给 AI 与脚本的接入手册: 接口速查, 端口避让, 起停语义, 可直接复制的 `curl` |
+| `.agents/notes/`         | 决策记录: 每个设计为什么是这个形状, 放弃了什么                            |
+
+开发命令和协作约定见 [AGENTS.md](AGENTS.md)
+
+## 🚀 快速开始
 
 HX-Webx 要管宿主上的进程, 所以容器必须用宿主网络和宿主 PID 命名空间运行 (`network_mode: host`, `pid: host`, `privileged`), compose 里已经写好
 
@@ -180,7 +240,7 @@ npm run setup && npm run build && npm start
 
 开发模式: `npm run dev:server` + `npm run dev:web` (Vite 把 `/api` 与 `/proxy` 代理到 3000)
 
-## 开机自启动
+## ⏰ 开机自启动
 
 开机链路有两层, 缺一层就不会发生:
 
@@ -204,7 +264,11 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 
 面板的自启动视图里能看到计划, 每次开机的报告, 宿主层状态, 还能 "现在跑一轮" 验证配置, 不用重启容器
 
-## 资源占用
+## 📊 资源占用
+
+<p align="center">
+  <img src="docs/assets/metrics.svg" width="100%" alt="实测指标: 注册 42 个服务没有一个占 3000 / 5173 / 8080, 面板常驻内存约 133 MB, CPU 约 0.6%, ss -tinp 采样一次约 29 ms">
+</p>
 
 面板自身 (`node server/dist/index.js` 单个进程, 不含它拉起的服务) 实测, 注册 42 个服务, 12 个在线, 面板启动约 5 分钟后:
 
@@ -218,7 +282,7 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 
 可以用 `HX_WEBX_RESOURCES=false`, `HX_WEBX_WATCHDOG=false` 关掉不需要的部分
 
-## 配置
+## 🔧 配置
 
 | 变量                                    | 默认                           | 说明                                          |
 | --------------------------------------- | ------------------------------ | --------------------------------------------- |
@@ -239,31 +303,45 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 | `HX_WEBX_WATCHDOG`                      | `true`                         | `false` 关闭崩溃看护                          |
 | `HX_WEBX_RESOURCES`                     | `true`                         | `false` 关闭资源监控                          |
 
-## 架构
-
-```
-浏览器 ──> 面板 (React + HX-UI) ──> /api ─┐
-AI / 脚本 ──────── Bearer token ──> /api ─┤
-                                          ├─ 注册表 / 服务组 / 运行态   data/*.json
-                                          ├─ 起停 / 重新部署: nsenter 进宿主命名空间 + setpriv 降权
-                                          ├─ 看护 / 健康检查 / 资源与流量采样
-                                          ├─ 事件流 + 通知路由 (桌面, webhook)
-                                          ├─ 自启计划 + 开机报告
-                                          └─ /proxy/<name>/* 反代 + 凭据代填 ──> 本地服务
-```
-
-| 路径                     | 作用                                                                      |
-| ------------------------ | ------------------------------------------------------------------------- |
-| `server/`                | Node + Express + TypeScript 服务端                                        |
-| `web/`                   | React 19 + Vite + HX-UI 面板                                              |
-| `docs/AI-INTEGRATION.md` | 给 AI 与脚本的接入手册: 接口速查, 端口避让, 起停语义, 可直接复制的 `curl` |
-| `.agents/notes/`         | 决策记录: 每个设计为什么是这个形状, 放弃了什么                            |
-
-开发命令和协作约定见 [AGENTS.md](AGENTS.md)
-
-## 已知限制
+## 🚧 已知限制
 
 - 端口不自动分配也不预留: 面板只回答 "这个端口此刻空不空", 选哪个高位端口由 Agent 自己定; 两个 Agent 恰好同时查同一个端口仍可能撞上, 各自选不同的高位区间就能避开
 - 面板内置的接入提示词只要求 "端口被占就换", 没写 "避开默认端口"; 想让 Agent 一开始就用高位端口, 在提示词后补一句
 - 面板拉起的进程与容器同属一个 cgroup, `docker restart` 会一起带走它们, 由自启计划重新拉起; 需要完全独立存活的服务仍应交给 systemd
 - 崩溃看护只接管面板启动过的服务; 终端里手起再注册进来的服务, 崩了不会被拉起
+
+## 📈 项目进展
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/HengXin666/HX-webx/readme-stats/stats.svg" width="100%" alt="HX-Webx 进展: 提交数, 合入的 PR, 净增代码行与活跃天数, 净代码行折线与每周提交柱">
+</p>
+
+<sub>这张卡由 <code>.github/workflows/readme-stats.yml</code> 从 git 历史重画, 推到 <code>readme-stats</code> 分支; main 有推送时和每周一更新</sub>
+
+## 🎯 路线图
+
+- [x] 服务端快照, 通知渠道, 自启计划, 部署字段与低占用 (#6)
+- [x] 面板接入 HX-UI, 每个视图都有 URL, 单一轮询 store (#7, #11)
+- [x] 崩溃看护与自启只由一处负责拉起, pinned 取代 autostart (#16)
+- [x] 定时提醒可交给灵动岛显示, `/fired` 回写 (#20)
+- [ ] 关键服务的平滑发版: 计划操作锁, 端口预检, 灰度与回滚 (#17, PR #18)
+- [ ] 服务活跃度统计, 闲置关停与提醒 (#14)
+- [ ] 从接入开始简化人机与 Agent 交互, 清理多余语义 (#13)
+
+## 🤝 参与贡献
+
+- 先开 issue 说清要改什么, 再从 `main` 拉分支
+- 提交前跑 `npm run typecheck`, 服务端单测 (`npm --prefix server run build` 后 `npm run test:*`, 列表见 `.github/workflows/gates.yml`) 和 `npm run verify-notes`
+- 改了行为, 架构, 共享契约或工具链, 同一个提交里加或更新一篇 Agent Note (`.agents/notes/`), 规则见 [AGENTS.md](AGENTS.md)
+- PR 正文写 `## Why` 和 `Closes #N`, CI 绿后 squash 合入
+- README 的卡片 (`docs/assets/*.svg`) 是生成的, 不手改: 改 `docs/assets/showcase.json`, 再用 HX-Home 的 `hx-readme-showcase` skill 生成
+
+## 📄 许可
+
+[MIT](LICENSE) © 2026 HengXin666
+
+<p align="center">
+  <img src="docs/assets/art/sticker.png" width="96" alt="看板娘抱着一大杯水, 喝水提醒响了">
+  <br>
+  <sub>看板娘守着每个服务的心跳, 也记得按时提醒你喝水</sub>
+</p>

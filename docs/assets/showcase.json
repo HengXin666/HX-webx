@@ -1,0 +1,238 @@
+{
+  "repo": "HengXin666/HX-webx",
+  "identity": {
+    "verb": "给每个本地服务插上名牌, 守着它们的心跳",
+    "pose_key": "plug-name-tagged-cables-into-port-rack",
+    "motif": "pulse",
+    "layout": "sticker",
+    "why": "服务托管与监控: 心电线做背景, 玫红是告警和心跳的颜色; 看板娘像接线员一样把每条带名牌的线插进端口, 端口上跳着心跳"
+  },
+  "palette": {
+    "bg": "#120c0d",
+    "card": "#1c1415",
+    "line": "#35292a",
+    "fg": "#f7eeee",
+    "mute": "#b5a3a4",
+    "a1": "#ff5e8e",
+    "a2": "#2dd4bf",
+    "a3": "#bc8cff"
+  },
+  "sticker": "docs/assets/art/sticker.png",
+  "hero": {
+    "layout": "sticker",
+    "motif": "pulse",
+    "sticker": "docs/assets/art/hero-sticker.png",
+    "kicker": "LOCAL · DEPLOY · MONITOR",
+    "title": "HX-Webx",
+    "tagline": "本地并行跑十几个项目, 用名字找服务, 不用记端口",
+    "slogan": "端口避让 · 一键起停 · 崩溃看护 · 开机自启",
+    "chips": [
+      "v0.4.0",
+      "Node 20 · Express",
+      "React 19 · HX-UI",
+      "Docker host 网络"
+    ]
+  },
+  "terminal": {
+    "label": "给 Agent 的三条命令的真实输出: 在容器里从源码起面板 (空数据目录), 本机起一个 my-api 再注册",
+    "title": "hx-webx · localhost:36000",
+    "prompt": "$",
+    "columns": 1,
+    "blocks": [
+      {
+        "cmd": "A=localhost:36000/api; H=\"Authorization: Bearer $(cat ~/.hxwebx/agent-token)\"",
+        "out": []
+      },
+      {
+        "cmd": "curl -s $A/ports/28420 -H \"$H\" | jq -c .data",
+        "out": [
+          "{\"port\":28420,\"used\":false,\"services\":[],\"processes\":[]}"
+        ]
+      },
+      {
+        "cmd": "S='{\"name\":\"my-api\",\"port\":28420,\"healthPath\":\"/healthz\",\"ttlMs\":3600000}'",
+        "out": []
+      },
+      {
+        "cmd": "curl -s $A/services -H \"$H\" --json \"$S\" | jq -c '.data|{name,port,source,ttlMs}'",
+        "out": [
+          "{\"name\":\"my-api\",\"port\":28420,\"source\":\"ai\",\"ttlMs\":3600000}"
+        ]
+      },
+      {
+        "cmd": "curl -s localhost:36000/proxy/my-api/",
+        "out": [
+          "hello from my-api"
+        ]
+      },
+      {
+        "cmd": "curl -s $A/ports/28420 -H \"$H\" | jq -c '.data|{used,services:[.services[].name]}'",
+        "out": [
+          "{\"used\":true,\"services\":[\"my-api\"]}"
+        ]
+      },
+      {
+        "cmd": "curl -s $A/services -H \"$H\" | jq -c '.data[]|{name,online}'",
+        "out": [
+          "{\"name\":\"my-api\",\"online\":true}"
+        ]
+      }
+    ]
+  },
+  "metrics_label": "HX-Webx 实测 (作者机器, 注册 42 个服务, 12 个在线, 面板启动约 5 分钟后)",
+  "metrics": [
+    {
+      "value": "42 个",
+      "label": "注册的服务, 没有一个占 3000 / 5173 / 8080"
+    },
+    {
+      "value": "约 133 MB",
+      "label": "面板常驻内存 (VmRSS)"
+    },
+    {
+      "value": "约 0.6%",
+      "label": "面板 CPU, 90 秒内增量"
+    },
+    {
+      "value": "约 29 ms",
+      "label": "ss -tinp 流量采样一次, 10 次中位数"
+    }
+  ],
+  "flow": {
+    "label": "HX-Webx 数据流: 浏览器, Agent 与开机编排进面板, 面板再代理到本地服务并发出通知",
+    "style": "hub",
+    "hub": {
+      "title": "hx-webx",
+      "sub": "注册表 · 看护 · 事件流"
+    },
+    "nodes": [
+      {
+        "title": "浏览器面板",
+        "sub": "React 19 + HX-UI"
+      },
+      {
+        "title": "本地服务",
+        "sub": "/proxy/<name>/*",
+        "out": true
+      },
+      {
+        "title": "Agent / 脚本",
+        "sub": "Bearer agent-token"
+      },
+      {
+        "title": "通知",
+        "sub": "桌面 · webhook · 灵动岛",
+        "out": true
+      },
+      {
+        "title": "开机",
+        "sub": "systemd → Docker → 自启计划"
+      },
+      {
+        "title": "宿主进程",
+        "sub": "nsenter + setpriv 降权",
+        "out": true
+      }
+    ]
+  },
+  "features": {
+    "label": "HX-Webx 亮点",
+    "cols": 3,
+    "items": [
+      {
+        "icon": "search",
+        "title": "端口避让",
+        "sub": "GET /api/ports/:port",
+        "points": [
+          "注册表和宿主进程一起查",
+          "临时服务带 ttlMs 到期下线"
+        ]
+      },
+      {
+        "icon": "play",
+        "title": "一键起停与重新部署",
+        "sub": "workdir · startCommand · preStart",
+        "points": [
+          "构建在停止之前, 失败旧实例照跑",
+          "服务组按序启动, 反序停止"
+        ]
+      },
+      {
+        "icon": "heart",
+        "title": "崩溃看护",
+        "sub": "60 秒连崩 3 次熔断",
+        "points": [
+          "点过停止的服务永不回拉",
+          "每一步落盘成事件流"
+        ]
+      },
+      {
+        "icon": "cpu",
+        "title": "逐服务资源监控",
+        "sub": "/proc · ss",
+        "points": [
+          "整棵进程树的内存与 CPU",
+          "最近一小时曲线, 超阈值告警"
+        ]
+      },
+      {
+        "icon": "bell",
+        "title": "通知与提醒",
+        "sub": "桌面 · webhook · 免打扰",
+        "points": [
+          "按事件类型和级别路由渠道",
+          "定时提醒, 也能交给灵动岛"
+        ]
+      },
+      {
+        "icon": "rocket",
+        "title": "自启计划与开机报告",
+        "sub": "started · skipped · failed",
+        "points": [
+          "逐项配顺序, 延时, 等就绪",
+          "显示 Docker 与 restart policy"
+        ]
+      },
+      {
+        "icon": "bolt",
+        "title": "低占用",
+        "sub": "GET /api/snapshot · ETag",
+        "points": [
+          "没变化回 304 无体",
+          "标签页隐藏时暂停轮询"
+        ]
+      },
+      {
+        "icon": "link",
+        "title": "深链接",
+        "sub": "/services/:name/logs",
+        "points": [
+          "每个视图都有自己的 URL",
+          "前端只用 HX-UI 组件"
+        ]
+      },
+      {
+        "icon": "lock",
+        "title": "认证与反向代理",
+        "sub": "Bearer · Basic · Cookie 代填",
+        "points": [
+          "能访问端口不等于能在宿主执行",
+          "下游认证在面板登录一次"
+        ]
+      }
+    ]
+  },
+  "metrics_sticker": false,
+  "stats": {
+    "exclude": [
+      "docs/assets/*",
+      "*package-lock.json",
+      "web/vendor/*"
+    ],
+    "sticker": "docs/assets/art/sticker.png",
+    "labels": {
+      "title": "HX-Webx 进展",
+      "chart": "净代码行 (折线) 与提交 (柱), 时间轴从第一次提交到今天"
+    }
+  }
+}
