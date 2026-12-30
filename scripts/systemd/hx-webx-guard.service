@@ -1,0 +1,11 @@
+# Installed by scripts/install-guard.sh, which replaces @GUARD@ with the repo's scripts/guard.sh.
+[Unit]
+Description=HX-webx guard: bring the hx-webx panel container back when it is down or unhealthy
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=@GUARD@
+Nice=10
+# compose up of a missing container plus a 5s health probe; never let one pass hang the timer
+TimeoutStartSec=180

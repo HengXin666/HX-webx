@@ -223,7 +223,8 @@ HX-Webx 要管宿主上的进程, 所以容器必须用宿主网络和宿主 PID
 
 ```bash
 git clone https://github.com/HengXin666/HX-webx.git && cd HX-webx
-docker compose up -d --build
+docker compose up -d --build     # 首次; 之后升级用 scripts/redeploy.sh
+scripts/install-guard.sh         # 宿主守护: 面板停了, 没了, 卡死都会被拉回
 ```
 
 - 打开 <http://localhost:36000>
@@ -240,6 +241,15 @@ npm run setup && npm run build && npm start
 
 开发模式: `npm run dev:server` + `npm run dev:web` (Vite 把 `/api` 与 `/proxy` 代理到 3000)
 
+### 升级与守护
+
+- **升级**: `scripts/redeploy.sh`, 不要再用 `docker compose up -d --build`。它先构建 `hx-webx:<提交>`, 再切换并等 `/healthz`; 起不来就回滚到上一个健康镜像, `hx-webx:latest` 只指向过了健康检查的镜像。默认在独立的 `systemd --user` 单元里跑 (从面板里触发也不会被中断), 日志在 `~/.local/state/hx-webx/redeploy.log`; `--foreground` 在当前终端跑
+- **守护**: `scripts/install-guard.sh` 装一个每 30s 跑一次的用户级定时器, 容器不存在, 已停止, 只创建未启动时立即拉回, `/healthz` 连续 3 次失败才重启 (5 分钟内最多一次); 记录在 `~/.local/state/hx-webx/guard.log`。没开 linger 时只在登录期间生效, 脚本会提示
+- **暂停守护**: 要手动停面板维护时先 `touch ~/.local/state/hx-webx/guard.disabled`, 删掉即恢复; 卸载用 `scripts/install-guard.sh --uninstall`
+- **核对**: `/api/info` 的 `build.commit` 是容器里镜像的提交, `cgroupTrapped` 列出没能脱离面板 cgroup, 会随面板一起停的服务
+
+决策见 [.agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md](.agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md)
+
 ## ⏰ 开机自启动
 
 开机链路有两层, 缺一层就不会发生:
@@ -247,7 +257,7 @@ npm run setup && npm run build && npm start
 ```
 机器开机
  └─ systemd 拉起 Docker              (docker 服务需要 enabled)
-     └─ 容器 hx-webx 自动启动         (restart: unless-stopped)
+     └─ 容器 hx-webx 自动启动         (restart: unless-stopped; 被停或没起来由 hx-webx-guard.timer 拉回)
          └─ 面板就绪后按自启计划编排  (不挡面板可用, 开机有宽限期)
              └─ 逐项拉起, 写一份开机报告
 ```
@@ -278,7 +288,7 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 | CPU                      | 约 0.6%   | 90 秒内 `/proc/<pid>/stat` 的 utime + stime 增量 |
 | 流量采样 `ss -tinp` 单次 | 约 29 ms  | 宿主上连跑 10 次取中位数                         |
 
-`docker stats hx-webx` 看到的是整个容器 cgroup, 面板拉起的服务都算在里面, 不是面板自己的占用
+面板拉起的服务各自在宿主的 `hxwebx-<名字>-*.scope` 里, 不在容器 cgroup 里, 所以 `docker stats hx-webx` 基本就是面板自己; `/api/info` 的 `cgroupTrapped` 里列出的服务除外
 
 可以用 `HX_WEBX_RESOURCES=false`, `HX_WEBX_WATCHDOG=false` 关掉不需要的部分
 
@@ -307,7 +317,7 @@ curl -s 'localhost:36000/api/autostart/boots?limit=1' -H "Authorization: Bearer 
 
 - 端口不自动分配也不预留: 面板只回答 "这个端口此刻空不空", 选哪个高位端口由 Agent 自己定; 两个 Agent 恰好同时查同一个端口仍可能撞上, 各自选不同的高位区间就能避开
 - 面板内置的接入提示词只要求 "端口被占就换", 没写 "避开默认端口"; 想让 Agent 一开始就用高位端口, 在提示词后补一句
-- 面板拉起的进程与容器同属一个 cgroup, `docker restart` 会一起带走它们, 由自启计划重新拉起; 需要完全独立存活的服务仍应交给 systemd
+- 面板拉起的服务经 `systemd-run --user --scope` 脱离容器 cgroup, 面板重启不带走它们; 宿主没有 user bus (没登录且没开 `loginctl enable-linger`) 时只能原地运行, 会随面板一起停, 这时事件流有 `service.cgroup_trapped` 警告, `/api/info` 的 `cgroupTrapped` 列出它们
 - 崩溃看护只接管面板启动过的服务; 终端里手起再注册进来的服务, 崩了不会被拉起
 
 ## 📈 项目进展

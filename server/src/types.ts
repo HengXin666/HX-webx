@@ -52,7 +52,14 @@ export interface ManagedRun {
   daemonized?: boolean;
   /** Crash supervision state, see supervisor.ts */
   respawn?: RespawnState;
+  /** Checked after start and on server boot; absent when never checked or the pid is gone */
+  cgroup?: CgroupPlacement;
 }
+
+/** trapped: still in the panel's cgroup, so it dies when the panel container stops. See cgroup.ts */
+export type CgroupPlacement =
+  | { status: 'escaped' | 'trapped'; path: string; checkedAt: number }
+  | { status: 'unknown'; reason: string; checkedAt: number };
 
 /** Crash supervision state, persisted with the run so a trip survives a server restart */
 export interface RespawnState {
@@ -93,6 +100,8 @@ export interface RunView {
   note?: string;
   recentLog: string;
   respawn?: RespawnState;
+  /** Where the pid sat at the last check; trapped means it dies with the panel */
+  cgroup?: CgroupPlacement;
 }
 
 export interface ServiceRuntime {
@@ -219,6 +228,10 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
+  /** Managed services still running inside the panel's cgroup */
+  cgroupTrapped: string[];
+  /** commit from HX_WEBX_GIT_SHA, baked in at image build; null when not built that way */
+  build: { commit: string | null };
 }
 
 /** A named set of services started and stopped together (data/groups.json) */

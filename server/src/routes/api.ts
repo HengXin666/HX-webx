@@ -14,6 +14,7 @@ import type {
   ProcessInfo,
   RegisterRequest,
   RegisteredService,
+  ServerInfo,
   ServiceView,
   UpdateServiceRequest,
 } from '../types.js';
@@ -379,7 +380,9 @@ export function createApiRouter(
       apiPrefix: '/api',
       pid: process.pid,
       bootedAt: opts.bootedAt,
-    });
+      cgroupTrapped: control.cgroupTrapped(),
+      build: { commit: process.env.HX_WEBX_GIT_SHA?.trim() || null },
+    } satisfies ServerInfo);
   });
 
   return router;

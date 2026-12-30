@@ -41,6 +41,8 @@ export type OpsEventType =
   | 'service.circuit_open'
   | 'service.circuit_reset'
   | 'service.auto_disabled'
+  // A managed process left in the panel's cgroup is killed with the panel container
+  | 'service.cgroup_trapped'
   | 'watchdog.started'
   | 'watchdog.stopped'
   | 'watchdog.enabled'
