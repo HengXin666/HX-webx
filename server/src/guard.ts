@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import type { NextFunction, Request, Response } from 'express';
 import { Auth, SESSION_COOKIE } from './auth.js';
 
@@ -122,6 +123,15 @@ export function authenticate(req: Request, auth: Auth): 'session' | 'agent' | nu
   (req as AuthedRequest).cookies = cookies;
   if (auth.verifySession(cookies[SESSION_COOKIE])) return 'session';
   return null;
+}
+
+/**
+ * 这个请求是否由口令登录的会话发起: 会话 Cookie 有效, 且不带 Bearer 或 x-api-key。
+ * 回环免登录和 agent token 都不算, 它们分不出是人还是本机脚本。
+ */
+export function isPasswordSession(headers: IncomingHttpHeaders, auth: Auth): boolean {
+  if (headers.authorization || headers['x-api-key']) return false;
+  return auth.verifySession(parseCookies(headers.cookie)[SESSION_COOKIE]);
 }
 
 export function createGuard(opts: GuardOptions) {

@@ -56,6 +56,11 @@ export interface HeaderCredential {
   type: 'header';
   name: string;
   value: string;
+  /**
+   * 只给口令登录会话的代理请求注入, 其它请求剥掉客户端自带的同名头。
+   * 决策见 .agents/notes/implemented/feature/2026-12-30-session-only-header.md
+   */
+  sessionOnly?: boolean;
   note?: string;
 }
 
@@ -151,7 +156,7 @@ export class CredentialStore {
           hint = `${c.username}:${mask(c.password)}`;
           break;
         case 'header':
-          hint = `${c.name}: ${mask(c.value)}`;
+          hint = `${c.name}: ${mask(c.value)}${c.sessionOnly ? ' (仅登录会话)' : ''}`;
           break;
         case 'form-login':
           hint = `${c.loginPath} · ${c.username}:${mask(c.password)}`;
@@ -194,8 +199,14 @@ export function headersFor(cred: Credential): Record<string, string> {
         authorization: `Basic ${Buffer.from(`${cred.username}:${cred.password}`).toString('base64')}`,
       };
     case 'header':
-      return { [cred.name.toLowerCase()]: cred.value };
+      return cred.sessionOnly ? {} : { [cred.name.toLowerCase()]: cred.value };
     case 'form-login':
       return {};
   }
+}
+
+/** sessionOnly 的头凭据, 由代理按每个请求是否口令登录会话决定注入还是剥掉 */
+export function sessionOnlyHeader(cred: Credential | undefined): { name: string; value: string } | null {
+  if (cred?.type !== 'header' || !cred.sessionOnly) return null;
+  return { name: cred.name.toLowerCase(), value: cred.value };
 }
