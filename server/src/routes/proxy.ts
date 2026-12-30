@@ -1,12 +1,14 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { Router, type Request, type Response } from 'express';
 import { createProxyMiddleware, type Options } from 'http-proxy-middleware';
 import { Registry } from '../registry.js';
 import { HealthMonitor } from '../health.js';
 import type { RegisteredService } from '../types.js';
 import { checkHealthUrl, serviceBaseUrls } from '../processUtils.js';
-import { CredentialStore, headersFor } from '../credentials.js';
+import { CredentialStore, headersFor, sessionOnlyHeader } from '../credentials.js';
 import { SessionBroker } from '../broker.js';
-import { SESSION_COOKIE } from '../auth.js';
+import { Auth, SESSION_COOKIE } from '../auth.js';
+import { isPasswordSession } from '../guard.js';
 
 const HTTP_ERRORS = new Set([502, 503, 504]);
 /** 记住上次真正连通的基址，避免每次请求都先撞一次不通的栈 */
@@ -47,6 +49,8 @@ export interface ProxyDeps {
   broker: SessionBroker;
   /** HX-WebX 自己的 agent token —— 转发前要把它从请求头上剥掉 (见 proxyReq 里那段) */
   agentToken: string;
+  /** 判定请求是否口令登录会话 (sessionOnly 头凭据用) */
+  auth: Auth;
 }
 
 /**
@@ -67,7 +71,7 @@ export interface ProxyDeps {
  * (例如重复下单)。代价是失效后**第一个**请求会失败一次, 之后自愈。
  */
 export function createProxyRouter(deps: ProxyDeps): Router {
-  const { registry, health, credentials, broker, agentToken } = deps;
+  const { registry, health, credentials, broker, agentToken, auth } = deps;
   const router = Router();
 
   /**
@@ -137,6 +141,10 @@ export function createProxyRouter(deps: ProxyDeps): Router {
         if (v === '') out.removeHeader(k);
         else out.setHeader(k, v);
       }
+      // WS 升级不经过 guard, 所以按这个请求自己的头判定, 不读 req.authVia
+      const only = sessionOnlyHeader(credentials.get(name));
+      if (only && isPasswordSession(req.headers as IncomingHttpHeaders, auth)) out.setHeader(only.name, only.value);
+      else if (only) out.removeHeader(only.name);
     };
 
     return {

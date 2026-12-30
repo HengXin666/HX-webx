@@ -212,7 +212,7 @@ app.use('/api/credentials', createCredentialRouter(credentials, registry, broker
 app.use('/api/reminders', createReminderRouter(reminders));
 
 // ---- 前端代理 (同时兑现"登录一次, 处处免登"的代填, 见 proxy.ts 文件头) ----
-app.use('/proxy', createProxyRouter({ registry, health, credentials, broker, agentToken: auth.agentToken }));
+app.use('/proxy', createProxyRouter({ registry, health, credentials, broker, agentToken: auth.agentToken, auth }));
 
 // ---- 图标：面板自己的 favicon + 每个服务的图标（挂在静态资源之前）----
 app.use('/', createIconRouter(registry, icons, { panelFavicon: PANEL_FAVICON }));

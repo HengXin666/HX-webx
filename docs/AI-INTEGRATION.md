@@ -578,6 +578,21 @@ GET /api/info
 > 说明：代理只剥离注册名这个前缀，其余 URL 路径原样转发到目标服务；
 > 因此调用时请**自行带上服务的根路径前缀**（如 `/api/...`）。
 
+### 3.1 只给登录会话的凭据头 (`sessionOnly`)
+
+凭据库里 `type: header` 的条目可带 `sessionOnly: true`: 只有**口令登录会话**发起
+(会话 Cookie 有效, 且不带 `Authorization` / `x-api-key`) 的代理请求会注入这个头;
+其它请求 (agent token, 下游 Bearer, api key, 本机免登录) 一律不注入, 并剥掉客户端自带的同名头。
+你 (AI) 经代理拿不到它, 带上同名头也会被剥掉。
+
+HX-BCP 控制台靠它免解锁进人类通道 (`x-bcp-webx-human`, 值等于 `~/.bcp/webx.secret`):
+
+```bash
+uv run bcp-lane webx-issue   # 在 HX-BCP 的 packages/lane 下, 不回显密钥
+jq -n --rawfile v ~/.bcp/webx.secret '{type:"header",name:"x-bcp-webx-human",value:($v|rtrimstr("\n")),sessionOnly:true}' \
+  | curl -s -X PUT http://localhost:36000/api/credentials/hx-browser -H 'content-type: application/json' -d @-
+```
+
 ---
 
 ## 4. curl 速查（开箱即用）

@@ -31,7 +31,8 @@
     "test:deploy": "node server/test/deploy.test.mjs",
     "test:notify": "node server/test/notify.test.mjs",
     "test:snapshot": "node server/test/snapshot.test.mjs",
-    "test:migrate": "node server/test/migrate.test.mjs"
+    "test:migrate": "node server/test/migrate.test.mjs",
+    "test:sessionheader": "node server/test/sessionheader.test.mjs"
   },
   "keywords": [
     "service-discovery",
