@@ -86,5 +86,6 @@ export function buildRunView(
     note,
     recentLog,
     ...(respawn ? { respawn } : {}),
+    ...(run?.cgroup ? { cgroup: run.cgroup } : {}),
   };
 }

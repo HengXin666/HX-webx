@@ -321,7 +321,8 @@ export class Watchdog implements OpsHooks {
       type: 'service.cgroup_trapped',
       service: name,
       message: `${name} 没能脱离面板容器的 cgroup, 面板重启或重建时它会被一起杀掉（${reason}）`,
-      detail: { path, reason },
+      // The path is read inside the panel's cgroup namespace, so `/` means the panel's own cgroup
+      detail: { path, relativeTo: 'panel cgroup', reason },
     });
   }
 

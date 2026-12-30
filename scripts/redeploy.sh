@@ -10,6 +10,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Honour COMPOSE_FILE or a local docker-compose.override.yml, as a bare `docker compose` in ROOT would
+compose() {
+  local files=()
+  if [ -n "${COMPOSE_FILE:-}" ]; then
+    IFS=: read -ra parts <<<"$COMPOSE_FILE"
+    for f in "${parts[@]}"; do case "$f" in /*) files+=(-f "$f");; *) files+=(-f "$ROOT/$f");; esac; done
+  else
+    files=(-f "$ROOT/docker-compose.yml")
+    [ -f "$ROOT/docker-compose.override.yml" ] && files+=(-f "$ROOT/docker-compose.override.yml")
+  fi
+  docker compose "${files[@]}" "$@"
+}
 NAME="${HX_WEBX_CONTAINER_NAME:-hx-webx}"
 PORT="${PORT:-36000}"
 HEALTH_URL="http://127.0.0.1:${PORT}/healthz"
@@ -74,7 +86,7 @@ say "START pid=$$ repo=$ROOT sha=$GIT_SHA"
 
 step="build"
 say "== build $NEW =="
-HX_WEBX_IMAGE="$NEW" docker compose -f "$ROOT/docker-compose.yml" build hx-webx
+HX_WEBX_IMAGE="$NEW" compose build hx-webx
 new_id="$(docker image inspect -f '{{.Id}}' "$NEW")"
 say "built $NEW = $new_id"
 
@@ -108,7 +120,7 @@ clear_name_holders() {
 
 switch_to() {
   local img="$1" out
-  if out="$(HX_WEBX_IMAGE="$img" docker compose -f "$ROOT/docker-compose.yml" up -d --no-build --force-recreate hx-webx 2>&1)"; then
+  if out="$(HX_WEBX_IMAGE="$img" compose up -d --no-build --force-recreate hx-webx 2>&1)"; then
     printf '%s\n' "$out"
   else
     printf '%s\n' "$out"
@@ -116,7 +128,7 @@ switch_to() {
       *"is already in use"*)
         say "name conflict, clearing and retrying once"
         clear_name_holders "$out"
-        HX_WEBX_IMAGE="$img" docker compose -f "$ROOT/docker-compose.yml" up -d --no-build --force-recreate hx-webx || return 1
+        HX_WEBX_IMAGE="$img" compose up -d --no-build --force-recreate hx-webx || return 1
         ;;
       *) return 1 ;;
     esac
@@ -174,6 +186,7 @@ if switch_to "$REPO:previous" && wait_healthy "$prev_id"; then
   docker tag "$REPO:previous" "$REPO:latest"
   say "FAIL $NEW never became healthy; rolled back to previous ($prev_id), which is healthy"
   print_info
+  step="rolled back"
   exit 1
 fi
 say "FAIL $NEW never became healthy AND rollback to previous is not healthy either; guard.sh keeps retrying $REPO:latest"

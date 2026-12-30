@@ -10,6 +10,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Honour COMPOSE_FILE or a local docker-compose.override.yml, as a bare `docker compose` in ROOT would
+compose() {
+  local files=()
+  if [ -n "${COMPOSE_FILE:-}" ]; then
+    IFS=: read -ra parts <<<"$COMPOSE_FILE"
+    for f in "${parts[@]}"; do case "$f" in /*) files+=(-f "$f");; *) files+=(-f "$ROOT/$f");; esac; done
+  else
+    files=(-f "$ROOT/docker-compose.yml")
+    [ -f "$ROOT/docker-compose.override.yml" ] && files+=(-f "$ROOT/docker-compose.override.yml")
+  fi
+  docker compose "${files[@]}" "$@"
+}
 NAME="${HX_WEBX_CONTAINER_NAME:-hx-webx}"
 PORT="${PORT:-36000}"
 HEALTH_URL="http://127.0.0.1:${PORT}/healthz"
@@ -63,7 +75,7 @@ status="$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null)" || status=
 case "$status" in
   missing)
     fails=0
-    act "container missing" docker compose -f "$ROOT/docker-compose.yml" up -d --no-build hx-webx || true
+    act "container missing" compose up -d --no-build hx-webx || true
     ;;
   created | exited)
     fails=0
@@ -72,7 +84,7 @@ case "$status" in
   dead)
     fails=0
     act "container dead" docker rm -f "$NAME" || true
-    act "container dead" docker compose -f "$ROOT/docker-compose.yml" up -d --no-build hx-webx || true
+    act "container dead" compose up -d --no-build hx-webx || true
     ;;
   running | paused)
     if curl -fs -m 5 -o /dev/null "$HEALTH_URL"; then

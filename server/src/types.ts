@@ -100,6 +100,8 @@ export interface RunView {
   note?: string;
   recentLog: string;
   respawn?: RespawnState;
+  /** Where the pid sat at the last check; trapped means it dies with the panel */
+  cgroup?: CgroupPlacement;
 }
 
 export interface ServiceRuntime {

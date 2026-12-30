@@ -38,7 +38,8 @@ if [ "$(systemctl --user show -p NeedDaemonReload --value "$SVC" "$TIMER" | sort
   say "  systemctl --user daemon-reload && systemctl --user restart $TIMER"
 fi
 
-systemctl --user enable --no-reload "$TIMER"
+# enable --no-reload prints a harmless "changed on disk" warning for units it has not loaded yet
+systemctl --user enable --no-reload "$TIMER" 2> >(grep -v "changed on disk" >&2)
 systemctl --user start "$TIMER"
 say "$TIMER: $(systemctl --user is-active "$TIMER")"; systemctl --user list-timers --no-pager "$TIMER" | sed -n 2p
 
