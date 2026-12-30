@@ -156,6 +156,9 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
+  /** Running services still inside the panel cgroup: they die with the next panel restart */
+  cgroupTrapped: string[];
+  build: { commit: string | null };
 }
 
 export interface ServiceGroup {

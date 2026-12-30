@@ -400,7 +400,7 @@ POST /api/autostart/run    // 手动跑一轮（验证配置用，不改任何�
 
 | 层 | 谁负责 | 保证 |
 | --- | --- | --- |
-| ① HX-Webx 自己开机起来 | **Docker**（宿主的部署） | compose 的 `restart: unless-stopped` + Docker 服务开机自启 |
+| ① HX-Webx 自己开机起来 | **Docker**（宿主的部署） | compose 的 `restart: unless-stopped` + Docker 服务开机自启；被停、没起来或卡死由宿主的 `hx-webx-guard.timer` 拉回（`scripts/install-guard.sh`） |
 | ② 服务组跟着起来 | HX-Webx 服务端 | 服务端启动后按组拉起，结果落盘并在面板「自启」里可见 |
 
 ①不归本项目管，但**缺了它 ② 永远不会发生**。`GET /api/info` 的 `autostartMode` 如实说明当前环境：
@@ -559,6 +559,29 @@ GET /api/info
 
 `execMode` 为 `unavailable` 时说明面板无法启动服务，`execReason` 给出原因
 （如缺 nsenter）。此时注册与代理照常可用。
+
+另有两个字段给部署核对用：
+
+```json
+{
+  "build": { "commit": "d93fb91" },
+  "cgroupTrapped": ["hark2api"]
+}
+```
+
+- `build.commit`：容器镜像构建时的提交（`scripts/redeploy.sh` 写入，工作树有改动时带 `-dirty`）；
+  不是这样构建的镜像为 `null`。升级后先核对它，确认跑的是预期的代码。
+- `cgroupTrapped`：仍在面板容器 cgroup 里的托管服务名。它们**会随面板重启或重建一起停**
+  （通常是宿主当时没有 user bus）；事件流里同时有 `service.cgroup_trapped` 警告。
+  修法是 user bus 可用后在面板里重启这些服务，面板不会自动替你重启。
+
+### 2.9b 升级面板自己（宿主上）
+
+- 升级用 `scripts/redeploy.sh`，**不要用 `docker compose up -d --build`**：先构建再切换，
+  `/healthz` 不过就回滚到上一个健康镜像；默认在独立的 `systemd --user` 单元里跑，
+  日志 `~/.local/state/hx-webx/redeploy.log`。退出码：0 成功，1 新镜像失败已回滚，2 回滚也失败（交给守护继续拉）。
+- 守护一条命令装好：`scripts/install-guard.sh`；日志 `~/.local/state/hx-webx/guard.log`。
+- 要有意停掉面板（维护、排障）时先 `touch ~/.local/state/hx-webx/guard.disabled`，否则 30 秒内会被拉回；删掉该文件即恢复。
 
 ---
 

@@ -14,7 +14,8 @@ import { DEFAULT_KILL_CHECK_MS, DEFAULT_READY_TIMEOUT_MS, DEFAULT_STOP_GRACE_MS,
 import { runHostCommand, waitForExit } from './hostExec.js';
 import { defaultRespawn, respawnOfRun } from './supervisor.js';
 import { buildRunView } from './runView.js';
-import type { KillByPortResult, KillResult, LaunchResult, LogResult, ManagedRun, RegisteredService, RunView, StopResult } from './types.js';
+import { probeCgroup, trapReason } from './cgroup.js';
+import type { CgroupPlacement, KillByPortResult, KillResult, LaunchResult, LogResult, ManagedRun, RegisteredService, RunView, StopResult } from './types.js';
 
 /** preStart is a build step, so it gets minutes rather than the start window */
 export const PRESTART_TIMEOUT_MS = 10 * 60_000;
@@ -30,6 +31,7 @@ export interface OpsHooks {
   onStartFailed(name: string, via: LaunchVia, reason: string): void;
   onStopped(name: string, signal: string, message: string): void;
   onKilled(name: string, signal: string, pids: number[], unregistered: boolean): void;
+  onCgroupTrapped?(name: string, path: string, reason: string): void;
 }
 
 export interface StartOptions {
@@ -174,6 +176,7 @@ export class ServiceControl {
         throw new ServiceError(502, `${reason}${tail ? `\n--- 日志 ---\n${tail}` : ''}`);
       }
       this.opts.hooks?.onLaunched(svc.name, via);
+      this.checkCgroupAfterStart(svc.name);
       return {
         ...base,
         online: false,
@@ -188,12 +191,38 @@ export class ServiceControl {
       this.runtime.patch(svc.name, { daemonized: true, pid: null, pgid: null });
     }
     this.opts.hooks?.onLaunched(svc.name, via);
+    this.checkCgroupAfterStart(svc.name);
     return {
       ...base,
       online: true,
       readyMs,
       warning: daemonized ? '启动命令已 fork 守护化（自身退出但端口在监听）；停止请用「杀死」按端口清理' : undefined,
     };
+  }
+
+  /**
+   * After the ready wait systemd-run has long since moved the pid: it execs the command only once its
+   * scope exists, so a port that answers already comes from inside the scope
+   */
+  private checkCgroupAfterStart(name: string): void {
+    const placement = this.refreshCgroup(name);
+    if (placement?.status === 'trapped') this.opts.hooks?.onCgroupTrapped?.(name, placement.path, trapReason(this.host));
+  }
+
+  /** Re-reads where the run's pid sits and stores it; undefined when there is no live pid to read */
+  refreshCgroup(name: string): CgroupPlacement | undefined {
+    const run = this.runtime.get(name);
+    if (!run || run.state !== 'running' || run.pid === null || !isProcessAlive(run.pid)) return undefined;
+    const cgroup = probeCgroup(run.pid);
+    this.runtime.patch(name, { cgroup });
+    return cgroup;
+  }
+
+  cgroupTrapped(): string[] {
+    return this.runtime
+      .list()
+      .filter(([, run]) => run.state === 'running' && run.pid !== null && run.cgroup?.status === 'trapped' && isProcessAlive(run.pid))
+      .map(([name]) => name);
   }
 
   /** Runs in workdir with the service env, output into the service log; a failure aborts the start */

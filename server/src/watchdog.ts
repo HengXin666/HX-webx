@@ -23,10 +23,13 @@ import {
 } from './supervisor.js';
 import type { RegisteredService } from './types.js';
 import { checkHealth } from './processUtils.js';
+import { escapeEnabled, waitForUserBus } from './cgroup.js';
 
 export const WATCHDOG_INTERVAL_MS = 5_000;
 /** Lets the host finish its own boot units before pinned services grab their ports */
 const BOOT_DELAY_MS = Number(process.env.HX_WEBX_BOOT_DELAY_MS ?? 5_000);
+/** A pinned start before the host user bus exists cannot leave the container cgroup */
+const BUS_WAIT_MS = Number(process.env.HX_WEBX_BUS_WAIT_MS ?? 60_000);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -89,6 +92,10 @@ export class Watchdog implements OpsHooks {
       detail: { pinned: pinned.map((s) => s.name).join(',') },
     });
     const result: BootResult = { at, pinned: pinned.map((s) => s.name), started: [], skipped: [], failed: [] };
+    // On timeout the starts go ahead anyway and come out marked trapped
+    const bus = pinned.length > 0 && escapeEnabled() && this.deps.control.host.mode !== 'unavailable'
+      ? await waitForUserBus(this.deps.control.host, BUS_WAIT_MS)
+      : null;
     await Promise.all(
       pinned.map(async (svc) => {
         const online = await checkHealth(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', 2000);
@@ -114,6 +121,8 @@ export class Watchdog implements OpsHooks {
         skipped: result.skipped.map((s) => s.name).join(','),
         failed: result.failed.map((f) => `${f.name}: ${f.reason}`).join('; '),
         durationMs: Date.now() - at,
+        busReady: bus?.ready ?? null,
+        busWaitMs: bus?.waitedMs ?? null,
       },
     });
     if (failed) {
@@ -303,6 +312,16 @@ export class Watchdog implements OpsHooks {
       service: name,
       message: `${name} 已被${signal === 'SIGKILL' ? '强制杀死' : '终止'}（${signal}），注册项保留`,
       detail: { signal, pids: pids.join(',') },
+    });
+  }
+
+  onCgroupTrapped(name: string, path: string, reason: string): void {
+    this.deps.events.append({
+      level: 'warn',
+      type: 'service.cgroup_trapped',
+      service: name,
+      message: `${name} 没能脱离面板容器的 cgroup, 面板重启或重建时它会被一起杀掉（${reason}）`,
+      detail: { path, reason },
     });
   }
 

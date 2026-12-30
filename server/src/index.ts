@@ -25,6 +25,7 @@ import { ResourceMonitor, RESOURCE_SAMPLE_MS } from './resources.js';
 import { createResourceRouter } from './routes/resources.js';
 import { openBrowser } from './processUtils.js';
 import { detectHostContext } from './launcher.js';
+import { trapReason } from './cgroup.js';
 import { Auth } from './auth.js';
 import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
@@ -286,6 +287,18 @@ app.use((req: Request, res: Response) => {
 const stale = runtime.reconcile();
 if (stale.length > 0) {
   console.log(`[runtime] 重启对账：${stale.map((n) => `${n} → 进程已不存在`).join(', ')}`);
+}
+// Adopted runs may predate the escape, or have been started while the user bus was missing
+const trappedAtBoot = runtime.list().filter(([name]) => control.refreshCgroup(name)?.status === 'trapped');
+if (trappedAtBoot.length > 0) {
+  const names = trappedAtBoot.map(([name]) => name);
+  const reason = trapReason(control.host);
+  events.append({
+    level: 'warn',
+    type: 'service.cgroup_trapped',
+    message: `${names.length} 个托管服务仍在面板容器的 cgroup 里, 面板重启或重建时会被一起杀掉: ${names.join(', ')}（当前: ${reason}）`,
+    detail: { services: names.join(','), reason },
+  });
 }
 
 // 服务端自己这次启动也进事件流：否则"服务为什么在某个时刻被重启过"这类问题

@@ -56,6 +56,7 @@ jobs:
           npm run test:migrate
           npm run test:snapshot
           npm run test:sessionheader
+          npm run test:cgroup
 
       - name: Agent Note gates
         run: npm run verify-notes

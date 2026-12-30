@@ -94,6 +94,10 @@ COPY --from=build /app/package.json package.json
 # 安装仅运行时依赖（server 的 prod 依赖）
 RUN npm --prefix server install --omit=dev --no-audit --no-fund
 
+# Commit the image was built from (scripts/redeploy.sh passes it); last, so it never busts the cache above.
+ARG GIT_SHA=unknown
+ENV HX_WEBX_GIT_SHA=$GIT_SHA
+
 EXPOSE 3000
 # Liveness of the panel process: busybox wget against the unauthenticated /healthz, once a minute.
 # Docker only marks the container unhealthy; restart: unless-stopped does not act on it.

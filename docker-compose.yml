@@ -7,14 +7,12 @@
 #   · 容器网络隔离，无法探测宿主端口的占用
 #   · lsof/fuser 反查到的进程、kill 信号都作用于容器内，而非宿主
 #
-# 开机自启（用户 2026-09-15）：
-#   ① 容器这一层：restart: unless-stopped ↓ 已经保证 "Docker 一起来，hx-webx 就在"；
-#      再让 Docker 服务本身开机自启即可（多数发行版装完 docker 就是 enabled）。
-#   ② 服务组这一层：服务端启动后读 data/groups.json，把标了 autostart 的组
-#      按顺序拉起来（每个都等端口就绪）。已经在跑的成员会跳过，不会重复拉起。
-#      宽限期 12s 是留给宿主自己的开机流程（systemd 单元 / 桌面自启）的，
-#      避免 Docker 抢在用户自己的服务前面占端口。
-#   想关掉 ② 就设 HX_WEBX_AUTOSTART=false（关掉后 /api/info 的 autostartMode 会说明）。
+# 开机自启与自愈（用户 2026-09-15, 2026-12-31 补宿主守护）：
+#   ① 容器这一层：restart: unless-stopped 只管 node 真崩溃；docker stop/kill、重建失败、卡死它都不管，
+#      由宿主守护 scripts/guard.sh (systemd --user 定时器, scripts/install-guard.sh 安装) 拉回。
+#      升级只走 scripts/redeploy.sh (健康闸门 + 回滚)，见 .agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md
+#   ② 常驻服务这一层：服务端启动后由看护按 pinned 拉起（见 2026-12-10-pinned-one-owner）。
+#   想关掉 ② 就设 HX_WEBX_AUTOSTART=false。
 #
 # 面板「启动」怎么落到宿主（用户 2026-09-14）：
 #   容器里没有宿主的用户与工具链（uv、node 版本、项目路径全是宿主的），
@@ -24,10 +22,16 @@
 #   不设也能跑（默认 1000/1000//home/hx），但换机器必须改。
 #
 # 用法：
-#   docker compose up -d --build
+#   scripts/redeploy.sh        重建与切换 (先构建, 健康闸门, 失败回滚; 见脚本头)
+#   scripts/install-guard.sh   宿主守护: 面板停了/没了/不健康时自动拉回
+#   首次也可 docker compose up -d --build
 #   然后浏览器访问 http://localhost:36000
 #   (从 3000 挪到 36000，避开宿主常用端口)
 # ============================================================
+
+# 固定项目名: 从别的目录 (如 git worktree) 跑 compose 也认得同一个容器和同一个数据卷 hx-webx_hx-webx-data,
+# 否则项目名随目录名变, recreate 找不到旧容器而撞名, 卷也会换成空的新卷。
+name: hx-webx
 
 services:
   hx-webx:
@@ -43,7 +47,11 @@ services:
       # 路径是本机约定; 换机器时改这里。
       additional_contexts:
         hxui: /home/hx/Loli/code/HXLoLis/components/HX-UI
-    image: hx-webx:latest
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}   # scripts/redeploy.sh exports it; shows up as HX_WEBX_GIT_SHA
+    # scripts/redeploy.sh builds hx-webx:<sha> and only points latest at an image that passed
+    # /healthz; rollback starts hx-webx:previous through this variable.
+    image: ${HX_WEBX_IMAGE:-hx-webx:latest}
     container_name: hx-webx
     restart: unless-stopped
     network_mode: host          # 关键①：共享宿主网络（发现/代理/端口查询都要它）
