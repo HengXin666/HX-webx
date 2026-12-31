@@ -483,7 +483,8 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
 | `readyTimeoutMs` | int 500-600000 | 8000 | 启动后等端口就绪的时长 |
 
 这四个字段在 PUT 里**缺省 = 保留原值, `null` = 清除** (与其余字段的"缺省即清空"不同, 防止老客户端编辑一次就把 env 丢掉)。
-`env` 会原样出现在 `GET /api/services` 里, 不要放真正的秘密。
+读接口回的 `startCommand`, `preStart`, `env`, `run.command` 和进程 argv 一律脱敏, 带 agent token 或会话也一样: 名字以 key, token, secret, password, auth 一类结尾的值 (`AQB_API_KEY=...`, `--token ...`), URL 里的口令, `Bearer` 后的值和密钥形状的串换成 `[REDACTED]`。没有接口能读回原文。
+把读到的值原样 PUT/POST 回来会保留原值; 改了这一项就整段重填真实内容, 留着 `[REDACTED]` 的改动返回 400。脱敏只防回显, 秘密仍应放 env 文件或 `.secrets/`, 不写进启动命令。
 
 **重新部署** `POST /api/services/:name/redeploy`, 体 `{ "pull"?: boolean }`:
 顺序是 `git pull --ff-only` (pull 为 true 时) → `preStart` → 停止 (仅面板托管且在跑时) → 启动。

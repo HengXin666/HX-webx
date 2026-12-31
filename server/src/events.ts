@@ -21,6 +21,7 @@
 import type { LauncherEventType } from './apps/types.js';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { redactMessage } from './redact.js';
 
 /**
  * 事件类型：编排层的动作全集。前端按前缀分组展示，别随意改名。
@@ -91,6 +92,9 @@ export type OpsEventLevel = 'info' | 'warn' | 'error';
 /** `detail` 只允许标量 —— 它会被原样写进 JSONL 并在前端表格里渲染 */
 export type OpsDetailValue = string | number | boolean | null;
 
+const redactDetail = (d: Record<string, OpsDetailValue>): Record<string, OpsDetailValue> =>
+  Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? redactMessage(v) : v]));
+
 export interface OpsEvent {
   /** 进程内自增序号（重启后从 1 开始；跨进程唯一性靠 at + service） */
   id: number;
@@ -159,10 +163,10 @@ export class EventStore {
       at,
       level: input.level,
       type: input.type,
-      message: input.message,
+      message: redactMessage(input.message),
       ...(input.service ? { service: input.service } : {}),
       ...(input.group ? { group: input.group } : {}),
-      ...(input.detail ? { detail: input.detail } : {}),
+      ...(input.detail ? { detail: redactDetail(input.detail) } : {}),
     };
     this.ring.push(event);
     if (this.ring.length > OPS_RING_MAX) this.ring.splice(0, this.ring.length - OPS_RING_MAX);

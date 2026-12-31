@@ -27,6 +27,7 @@ import { openBrowser } from './processUtils.js';
 import { detectHostContext, hostPath } from './launcher.js';
 import { trapReason } from './cgroup.js';
 import { Auth } from './auth.js';
+import { redactResponses } from './redact.js';
 import { createGuard } from './guard.js';
 import { CredentialStore } from './credentials.js';
 import { SessionBroker } from './broker.js';
@@ -179,6 +180,8 @@ app.use('/api/auth', createAuthRouter(auth, events));
 // 默认拒绝: /api 与 /proxy 下的**一切**都要凭据, 只有 /api/auth/* 例外。
 // 选白名单而非黑名单的理由见 guard.ts 文件头 —— 黑名单会随新增路由静默失效。
 app.use(createGuard({ auth, enabled: AUTH_ENABLED }));
+// Commands, argv and env answer redacted on every /api route, for every caller
+app.use('/api', redactResponses);
 
 // ---- API ----
 app.use(
