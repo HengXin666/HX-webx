@@ -34,7 +34,7 @@ Status: implemented
 3. **安全重建** `scripts/redeploy.sh` 取代 `docker compose up -d --build`:
    - 默认放进一个临时 `systemd-run --user` unit (`hx-webx-redeploy-<时间>`) 里跑, 这样从面板里触发的重建不会随面板停机而中断;
      `--foreground` 在当前 shell 跑。日志在 `~/.local/state/hx-webx/redeploy.log`。
-   - 先构建 `hx-webx:<sha>` (工作树有改动时 `<sha>-dirty`), 不动正在跑的容器。
+   - 先取到新镜像, 不动正在跑的容器: 拉 CI 发布的 `ghcr.io/hengxin666/hx-webx:<sha>` 并打本地 tag `hx-webx:<短 sha>`, 见 `.agents/notes/implemented/process/2027-01-01-image-built-in-ci.md`。
    - **previous 只记健康且不同的镜像**: 正在跑的容器 `/healthz` 通过且镜像与新的不同 → 记为 `hx-webx:previous`;
      否则保留已有的 previous; 都没有时退而用与新镜像不同的 latest。
    - 切换用 `up -d --no-build --force-recreate`; 撞名时 `docker rm -f` 占着名字的容器 (同名容器和 compose 残留的 `<id>_hx-webx`) 后**只重试一次**;
