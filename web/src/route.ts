@@ -15,6 +15,7 @@ export const NEW_CHANNEL = 'new';
 
 export type Route =
   | { page: 'overview' }
+  | { page: 'apps' }
   | { page: 'services' }
   | { page: 'service-new' }
   | { page: 'service'; name: string; tab: ServiceTab }
@@ -62,6 +63,8 @@ export function parsePath(pathname: string): Parsed {
       return { route: OVERVIEW, canonical: false };
     case 'overview':
       return exact(OVERVIEW, 1);
+    case 'apps':
+      return exact({ page: 'apps' }, 1);
     case 'services': {
       if (b === undefined) return exact({ page: 'services' }, 1);
       if (b === 'new' && c === undefined) return exact({ page: 'service-new' }, 2);
@@ -110,6 +113,8 @@ export function pathOf(route: Route): string {
   switch (route.page) {
     case 'overview':
       return '/overview';
+    case 'apps':
+      return '/apps';
     case 'services':
       return '/services';
     case 'service-new':

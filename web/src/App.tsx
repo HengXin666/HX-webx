@@ -12,6 +12,7 @@ import { useLocation } from './router';
 import { AppShell } from './shell/AppShell';
 import { Loading } from './ui/kit';
 
+const LauncherPage = lazy(() => import('./pages/apps/LauncherPage').then((m) => ({ default: m.LauncherPage })));
 const ResourcesPage = lazy(() => import('./pages/monitor/ResourcesPage'));
 const ChannelEditorPage = lazy(() => import('./pages/notifications/ChannelEditor').then((m) => ({ default: m.ChannelEditorPage })));
 const EventsPage = lazy(() => import('./pages/events/EventsPage').then((m) => ({ default: m.EventsPage })));
@@ -25,6 +26,8 @@ function Page({ route, session, onLogout }: { route: Route; session: { local: bo
   switch (route.page) {
     case 'overview':
       return <OverviewPage />;
+    case 'apps':
+      return <LauncherPage />;
     case 'services':
     case 'service-new':
       return <ServicesPage registering={route.page === 'service-new'} />;

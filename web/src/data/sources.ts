@@ -8,6 +8,8 @@ export { CORE_KEYS };
 
 const URLS: Record<string, string> = {
   infoFull: '/api/info',
+  apps: '/api/apps',
+  appsDiscover: '/api/apps/discover',
   watchdogFull: '/api/ops/watchdog',
   groupDecls: '/api/groups',
   reminders: '/api/reminders',
@@ -18,12 +20,13 @@ const URLS: Record<string, string> = {
   notifyCenter: '/api/notify/center?limit=200',
 };
 
-// Parametric keys: events?<qs>, logs/<name>?tail=N, resources/<name>, port/<n>
+// Parametric keys: events?<qs>, logs/<name>?tail=N, appLogs/<id>?lines=N, resources/<name>, port/<n>
 function urlOf(key: string): string {
   if (key in URLS) return URLS[key]!;
   if (key.startsWith('events')) return `/api/ops/events${key.slice('events'.length)}`;
   const [kind, rest = ''] = key.split(/\/(.*)/s);
   const [name = '', qs] = rest.split('?');
+  if (kind === 'appLogs') return `/api/apps/${enc(name)}/logs${qs ? `?${qs}` : ''}`;
   if (kind === 'logs') return `/api/services/${enc(name)}/logs${qs ? `?${qs}` : ''}`;
   if (kind === 'resources') return `/api/ops/resources/${enc(name)}`;
   if (kind === 'port') return `/api/ports/${enc(name)}`;
