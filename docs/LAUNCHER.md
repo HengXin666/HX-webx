@@ -107,6 +107,7 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 | POST | `/api/apps/:id/restart` | `stale` 时按新声明重建 |
 | GET | `/api/apps/:id/logs?lines=200` | journald 尾部 |
 | GET | `/api/apps/:id/icon` | 已登记 APP 的图标 |
+| GET | `/api/apps/claims` | 此刻管着的 unit: `{ systemd, ready, apps: [{id, units}], services: [{name, unit, pid}], orphans, units, checkedAt }`; redeploy 闸门用它 |
 | GET | `/api/apps/discover` | 发现结果, 每项带 `registeredAs` (已登记时是 APP id) |
 | POST | `/api/apps/import` | `{ keys: string[], pinned?: boolean }`, 返回 `{ imported, skipped }` |
 | GET | `/api/apps-icon?path=` | 发现结果里的图标 (路径必须出现在发现结果里) |
@@ -142,8 +143,12 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 
 ## 升级
 
-- **webx 自己**: 镜像切换走 `scripts/redeploy.sh` (构建新镜像, 健康闸门, 失败回 previous), 见
-  `.agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md`。启动器的 APP 全在 systemd 里, 切换期间零停机
+完整说明见 `docs/UPGRADE.md`, 决策见 `.agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md`
+
+- **webx 自己**: `scripts/redeploy.sh` 构建新镜像, 记下旧 webx 的 `/api/apps/claims`, 切换后新 webx 必须过 `/healthz` 并认领其中仍在跑的每个 unit,
+  否则回到 `hx-webx:previous`。启动器的 APP 全在 systemd 里, 切换期间零停机
 - **apps.json**: `schemaVersion` 只增不减。新版第一次读到旧文件时先写 `apps.json.bak-v<N>`, 再逐级迁移, tmp + rename 落盘;
-  回滚到旧版时它看到更高的版本只读运行不写回, 要退回旧数据就把 `.bak-v<N>` 拷回去
+  回滚到旧版时它看到更高的版本只读运行不写回; 不认识的键原样写回, 所以降级再升级不丢数据
+- **面板服务**: 新启动进 `hx-app-svc-<name>.service` (`Restart=no`, 看护仍归 watchdog; `RemainAfterExit=yes`, 守护化的子进程留在 cgroup);
+  已在 `hxwebx-*.scope` 里的按 pid 接管, 下次启动时迁入。这些 unit 算服务认领的, 不是孤儿
 - **被管 APP**: AppImage 换新文件 (主人习惯的软链 `HX-Pxy.AppImage -> HX-Pxy-x.y.z.AppImage`), 然后在面板点重启

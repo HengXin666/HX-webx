@@ -197,10 +197,14 @@ app.use('/api', createGroupRouter({ groups, registry, health, groupControl }));
 const appRegistry = new AppRegistry(DATA_DIR);
 if (appRegistry.loadInfo.migratedFrom !== null) console.log(`[apps] apps.json v${appRegistry.loadInfo.migratedFrom} 已迁移, 备份 ${appRegistry.loadInfo.backup}`);
 if (appRegistry.readOnly) console.warn(`[apps] ${appRegistry.readOnly}`);
+const unitDriver = new SystemdUserDriver(hostExec(control.host));
+// HX_WEBX_SERVICE_UNITS=0 keeps new service starts in hxwebx-*.scope (the pre-launcher behaviour)
+if ((process.env.HX_WEBX_SERVICE_UNITS ?? '1') !== '0') control.setUnitDriver(unitDriver);
 const apps = new AppControl({
   registry: appRegistry,
-  driver: new SystemdUserDriver(hostExec(control.host)),
+  driver: unitDriver,
   dataDir: DATA_DIR,
+  services: () => control.claims(),
   onEvent: (e) => events.append({ level: e.level, type: e.type, message: e.message, ...(e.app ? { service: e.app } : {}) }),
 });
 app.use(

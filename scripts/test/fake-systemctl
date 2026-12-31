@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stand-in for systemctl --user list-units in test-redeploy.sh: the live units are lines of $FAKE/live
+[ -f "$FAKE/live" ] && sed 's/$/ loaded active running x/' "$FAKE/live"
+exit 0

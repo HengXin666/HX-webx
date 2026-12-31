@@ -1,0 +1,59 @@
+# 升级 HX-webx
+
+按 HX-Home `wiki/shared/upgrade-contract.md`。一句话: 换的是 webx 容器, 它管的程序都在宿主的 systemd --user 里, 换版时一个都不停;
+新版认不全它们就自动回到上一版。设计与取舍见 `.agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md`
+和 `.agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md`
+
+## 产物
+
+- Docker 镜像 `hx-webx:<git sha>` (服务端 + 面板), 由 `scripts/redeploy.sh` 用仓库里的 `Dockerfile` 构建; 本仓没有发版流水线,
+  CI (`.github/workflows/gates.yml`) 只验证同一份源码: 类型检查, 单测, 真 systemd --user 上的接管与迁移测试, 假 docker 上的闸门与回滚测试
+- 契约第 8 条 (产物来自 CI) 尚未满足: 镜像仍在主人机器上构建; 构建失败时什么都不切换, 旧容器原样
+
+## 安装位置
+
+- 容器 `hx-webx` (compose 项目名固定为 `hx-webx`), 镜像 tag:
+  - `hx-webx:<sha>`: 本次构建
+  - `hx-webx:latest`: 最后一个通过闸门的镜像, 只在切换成功后才移动; `scripts/guard.sh` 拉回容器时用它
+  - `hx-webx:previous`: 切换前那个健康的镜像 (保留 1 份), 回滚目标
+- 换版: `scripts/redeploy.sh` (默认放进临时 user unit `hx-webx-redeploy-<时间>` 后台跑, 面板挂了也跑完; `--foreground` 在当前终端跑)
+  1. 构建 `hx-webx:<sha>`; 失败就停, 什么都不动
+  2. 正在跑的健康镜像记成 `:previous`
+  3. 记下旧 webx 管的 unit (`GET /api/apps/claims`, 旧版没有就读 `/api/apps` 与 `/api/services`), 写到 `~/.local/state/hx-webx/adoption-pre.json`
+  4. `docker compose up -d --force-recreate`, 等 `/healthz` (`HX_WEBX_HEALTH_TIMEOUT`, 默认 120s)
+  5. 等新 webx 认领第 3 步里此刻仍在跑的每一个 unit (`HX_WEBX_ADOPT_TIMEOUT`, 默认 60s)
+  6. 都过了才把 `:latest` 指向新镜像; 任何一步失败回到 `:previous`
+- 日志: `~/.local/state/hx-webx/redeploy.log`; 和 `guard.sh` 共用 `redeploy.lock`, 换版时守护不插手
+
+## 状态与版本
+
+数据都在卷 `hx-webx_hx-webx-data` (容器内 `/data`), 换镜像不动卷。
+
+| 文件 | 版本号 | 快照 | 读到更新的版本 |
+| --- | --- | --- | --- |
+| `apps.json` (启动器声明) | `schemaVersion` | 迁移前写 `apps.json.bak-v<旧版本>` (每个版本一份, 不覆盖) | 只读, 不写回; 不认识的键 (顶层与每个条目) 原样保留, 解析不了的条目放进 `rejected` 原样保留; JSON 坏了也只读, 不覆盖 |
+| `registry.json` (服务声明) | `version` | 一次性迁移 (`server/src/migrate.ts`) 前写 `<文件>.<步骤>.bak`, 已跑过的步骤记在 `migrations.json` | 未处理 (契约第 3 条缺口) |
+| `runtime.json` (托管运行态) | `version` | 无 (派生数据) | 丢弃重建: 正在跑的进程不受影响, 只是面板忘了它们的 pid; 新增字段 `unit` 是可选的, 旧版读写都原样保留 |
+| `groups.json`, `reminders.json` | `version` | 无 | 丢弃重建 (契约第 3 条缺口, 版本号至今未变过) |
+| `launcher-state.json` | 无 | 无 | 只记上次的 `boot_id`, 丢了等于 "宿主新开机", 只会多做一次 autostart |
+
+降级再升级: 新版写的 `apps.json` 被旧版只读使用, 旧版不写它, 再升级时原样还在 (`server/test/upgrade.test.mjs` 覆盖)。
+要退回旧数据: 停面板编辑, 把对应的 `.bak-v<N>` 拷回 `apps.json`。
+
+被管程序跟着走: 启动器 APP 跑在 `hx-app-<id>.service`, 已装的 user unit 原样用; 面板服务 (`registry.json`) 从这一版起每次新启动进
+`hx-app-svc-<name>.service`, 升级前已在 `hxwebx-<name>-<时间>.scope` 里跑的照旧按 pid 接管, 用户下次重启它时才换进 unit, 不打断。
+
+## 回滚
+
+- 自动: 新镜像 `HX_WEBX_HEALTH_TIMEOUT` 内答不了 `/healthz`, 或 `HX_WEBX_ADOPT_TIMEOUT` 内没认领切换前仍在跑的全部 unit
+  (claims 没 ready, systemd --user 不可达, 或缺了某个 unit), 就切回 `hx-webx:previous`, `:latest` 也指回它, 脚本退出码 1, 日志写明缺了哪些 unit
+- 闸门关闭的情况 (日志有 `adoption gate off`): 没有 token (`~/.hxwebx/agent-token`), 宿主没有 python3, 或切换前旧 webx 本来就不健康; 这时只看 `/healthz`
+- 手动回到上一版: `HX_WEBX_IMAGE=hx-webx:previous docker compose up -d --no-build --force-recreate hx-webx`, 然后 `docker tag hx-webx:previous hx-webx:latest`
+- 上一版也起不来时退出码 2, `guard.sh` 继续按 `:latest` 重试; 被管程序不受影响
+
+## 会话
+
+- 重建容器会断掉经 `/proxy/<name>/*` 代理的连接和 WebSocket, 以及面板自己的请求 (容器是 `network_mode: host`, 换版期间端口 36000 有几秒没人监听; 没有排空, 契约第 6 条缺口)。
+  客户端恢复: 面板页面轮询, 自动重连; 被代理的页面刷新或由客户端自己重连。2026-12-28 断 hxoa 的事故就是这一条, 换版前先确认没有正在经代理的长连接
+- 被管程序 (启动器 APP, 面板服务, 已装 unit) 不断: 进程归 systemd --user, 不在容器的 cgroup 里; 新 webx 起来后按 unit 名和 pid 接管, 不重启它们
+- 换版期间点面板上的启停会失败 (面板不在), 稍后重试即可; 期间崩溃的启动器 APP 由 systemd 按各自 `Restart=` 拉起, 面板服务要等新 webx 的看护

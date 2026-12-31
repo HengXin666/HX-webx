@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Rebuild and switch the hx-webx container without leaving it half-done:
-# build first, record the running image as hx-webx:previous, recreate, wait for /healthz,
-# roll back to previous when the new one never gets healthy.
+# build first, record the running image as hx-webx:previous and the units the running webx manages,
+# recreate, wait for /healthz and for the new webx to claim every one of those units that still runs,
+# roll back to previous when either never happens. Managed apps and services run in systemd --user,
+# so none of them stops during the switch. See docs/UPGRADE.md
 # Runs detached in a transient systemd --user unit, so it survives the panel (and whatever
 # launched it from the panel) going down mid-switch. --foreground runs it in this shell.
 # Rerunnable: hx-webx:latest only moves after a healthy switch, so a crash at any step
@@ -26,6 +28,7 @@ NAME="${HX_WEBX_CONTAINER_NAME:-hx-webx}"
 PORT="${PORT:-36000}"
 HEALTH_URL="http://127.0.0.1:${PORT}/healthz"
 HEALTH_TIMEOUT="${HX_WEBX_HEALTH_TIMEOUT:-120}"
+ADOPT_TIMEOUT="${HX_WEBX_ADOPT_TIMEOUT:-60}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hx-webx"
 LOG="$STATE_DIR/redeploy.log"
 TOKEN_FILE="${HX_WEBX_TOKEN_FILE:-$HOME/.hxwebx/agent-token}"
@@ -44,7 +47,7 @@ done
 if [ "$foreground" = 0 ] && [ "${HX_WEBX_REDEPLOY_DETACHED:-}" != 1 ]; then
   unit="hx-webx-redeploy-$(date +%Y%m%d-%H%M%S)"
   env_args=(--setenv=HX_WEBX_REDEPLOY_DETACHED=1 --setenv=PATH="$PATH" --setenv=HOME="$HOME")
-  for v in PORT DOCKER_HOST DOCKER_CONTEXT HX_WEBX_CONTAINER_NAME HX_WEBX_HEALTH_TIMEOUT HX_WEBX_TOKEN_FILE HX_WEBX_IMAGE_REPO XDG_STATE_HOME; do
+  for v in PORT DOCKER_HOST DOCKER_CONTEXT HX_WEBX_CONTAINER_NAME HX_WEBX_HEALTH_TIMEOUT HX_WEBX_ADOPT_TIMEOUT HX_WEBX_TOKEN_FILE HX_WEBX_IMAGE_REPO XDG_STATE_HOME; do
     [ -n "${!v:-}" ] && env_args+=(--setenv="$v=${!v}")
   done
   systemd-run --user --collect --quiet --unit "$unit" --working-directory="$ROOT" \
@@ -71,6 +74,7 @@ step="start"
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 on_exit() {
   local rc=$?
+  [ -n "${WORK:-}" ] && rm -rf "$WORK"
   if [ "$rc" -ne 0 ]; then say "EXIT rc=$rc during step: $step"; fi
 }
 trap on_exit EXIT
@@ -103,6 +107,31 @@ elif docker image inspect "$REPO:latest" >/dev/null 2>&1 && [ "$(docker image in
   say "previous = $REPO:latest (no healthy container to read)"
 else
   say "no previous image: a failed switch cannot roll back"
+fi
+
+# What the running webx manages; the new one must claim each of these units that still runs.
+# See .agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md
+step="record units"
+PRE="$STATE_DIR/adoption-pre.json"
+WORK="$(mktemp -d)"
+api_get() {
+  curl -fsS -m 10 -H "authorization: Bearer $(cat "$TOKEN_FILE")" "http://127.0.0.1:${PORT}/api$1" -o "$2" 2>/dev/null || { rm -f "$2"; return 1; }
+}
+rm -f "$PRE"
+if ! command -v python3 >/dev/null 2>&1; then
+  say "WARN python3 not found: adoption gate off, only /healthz decides"
+elif [ ! -r "$TOKEN_FILE" ]; then
+  say "WARN no token at $TOKEN_FILE: adoption gate off, only /healthz decides"
+elif ! curl -fs -m 5 -o /dev/null "$HEALTH_URL"; then
+  say "running webx is not healthy: nothing to hand over"
+else
+  api_get /apps/claims "$WORK/claims.json" || { api_get /apps "$WORK/apps.json" || true; api_get /services "$WORK/services.json" || true; }
+  if python3 "$ROOT/scripts/adoption.py" required --claims "$WORK/claims.json" --apps "$WORK/apps.json" --services "$WORK/services.json" >"$PRE"; then
+    say "running webx manages: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join(d["units"]) or "nothing", "(from", d["source"] + ")")' "$PRE")"
+  else
+    rm -f "$PRE"
+    say "WARN could not read what the running webx manages: adoption gate off"
+  fi
 fi
 
 # Remove whatever holds the container name: the old container and compose's
@@ -154,6 +183,28 @@ wait_healthy() {
   return 1
 }
 
+live_units() {
+  systemctl --user list-units --plain --no-legend --state=active,reloading,activating,deactivating 2>/dev/null | awk '{print $1}'
+}
+
+wait_adopted() {
+  [ -s "$PRE" ] || return 0
+  local deadline=$((SECONDS + ADOPT_TIMEOUT)) msg
+  while :; do
+    api_get /apps/claims "$WORK/post.json" || true
+    live_units >"$WORK/live"
+    if msg="$(python3 "$ROOT/scripts/adoption.py" check --pre "$PRE" --post "$WORK/post.json" --live "$WORK/live")"; then
+      say "$msg"
+      return 0
+    fi
+    if [ $SECONDS -ge $deadline ]; then
+      say "not adopted within ${ADOPT_TIMEOUT}s: $msg"
+      return 1
+    fi
+    sleep 2
+  done
+}
+
 print_info() {
   [ -r "$TOKEN_FILE" ] || return 0
   local body
@@ -167,7 +218,7 @@ print_info() {
 
 step="switch"
 say "== switch to $NEW =="
-if switch_to "$NEW" && wait_healthy "$new_id"; then
+if switch_to "$NEW" && wait_healthy "$new_id" && wait_adopted; then
   docker tag "$NEW" "$REPO:latest"
   say "OK running $NEW, $REPO:latest -> $new_id"
   print_info
@@ -184,7 +235,8 @@ prev_id="$(docker image inspect -f '{{.Id}}' "$REPO:previous")"
 say "== rollback to $REPO:previous ($prev_id) =="
 if switch_to "$REPO:previous" && wait_healthy "$prev_id"; then
   docker tag "$REPO:previous" "$REPO:latest"
-  say "FAIL $NEW never became healthy; rolled back to previous ($prev_id), which is healthy"
+  say "FAIL $NEW never became healthy or did not adopt what the old webx managed; rolled back to previous ($prev_id), which is healthy"
+  wait_adopted || say "WARN previous does not claim every unit either; they keep running in systemd --user"
   print_info
   step="rolled back"
   exit 1

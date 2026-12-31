@@ -44,6 +44,8 @@ export interface TransientSpec {
   restartSec: number;
   syslogId: string;
   specHash: string;
+  /** Keep the unit active after the main process exits, so a command that forks into the background keeps its cgroup */
+  remainAfterExit?: boolean;
 }
 
 export interface UnitDriver {
@@ -182,6 +184,7 @@ export function transientArgs(s: TransientSpec): string[] {
     '--property=StartLimitBurst=5',
     '--property=TimeoutStopSec=15',
     `--property=SyslogIdentifier=${s.syslogId}`,
+    ...(s.remainAfterExit ? ['--property=RemainAfterExit=yes'] : []),
     `--setenv=HX_APP_SPEC=${s.specHash}`,
     ...env,
     ...(s.workdir ? [`--working-directory=${s.workdir}`] : []),

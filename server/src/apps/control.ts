@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeAtomic, type AppRegistry } from './registry.js';
 import { specHash } from './spec.js';
-import { transientUnit, type AppId, type AppSpec, type AppState, type AppView, type AppsSnapshot, type HealthState, type LauncherEventType, type Origin, type UnitStatus } from './types.js';
+import { transientUnit, type AppId, type Claims, type AppSpec, type AppState, type AppView, type AppsSnapshot, type HealthState, type LauncherEventType, type Origin, type UnitStatus } from './types.js';
 import type { UnitDriver } from './units.js';
 
 export const HEALTH_FAILS_TO_RESTART = 3;
@@ -24,6 +24,8 @@ export interface AppControlDeps {
   driver: UnitDriver;
   dataDir: string;
   onEvent?: (e: LauncherEvent) => void;
+  /** Panel services with a live process and their unit; their hx-app-svc-* units are not orphans */
+  services?: () => Claims['services'];
   probeHealth?: (url: string) => Promise<boolean>;
   now?: () => number;
 }
@@ -85,6 +87,7 @@ export class AppControl {
   private deferred = new Map<AppId, number>();
   private systemd: { available: boolean; reason?: string } = { available: false, reason: '尚未探测' };
   private refreshedAt = 0;
+  private booted = false;
   private inflight: Promise<void> | null = null;
   private readonly stateFile: string;
   private readonly now: () => number;
@@ -184,13 +187,37 @@ export class AppControl {
 
   async snapshot(): Promise<AppsSnapshot> {
     if (this.now() - this.refreshedAt > SNAPSHOT_TTL_MS) await this.refresh();
-    const known = new Set(this.deps.registry.list().map((s) => transientUnit(s.id)));
+    const known = new Set([
+      ...this.deps.registry.list().map((s) => transientUnit(s.id)),
+      ...(this.deps.services?.() ?? []).flatMap((s) => (s.unit ? [s.unit] : [])),
+    ]);
     const orphans = [...this.statuses.values()].filter((s) => s.unit.startsWith('hx-app-') && !known.has(s.unit) && isLive(s));
     return {
       systemd: this.systemd,
       apps: this.deps.registry.list().map((s) => this.view(s)),
       orphans,
       checkedAt: this.refreshedAt,
+    };
+  }
+
+  /**
+   * What this webx manages right now. scripts/redeploy.sh reads it from the old webx before a switch and
+   * rolls back unless the new one claims every unit that still runs.
+   * See .agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md
+   */
+  async claims(): Promise<Claims> {
+    const snap = await this.snapshot();
+    const services = this.deps.services?.() ?? [];
+    const apps = snap.apps.filter((a) => a.units.length > 0).map((a) => ({ id: a.id, units: a.units }));
+    const units = [...new Set([...apps.flatMap((a) => a.units), ...services.flatMap((s) => (s.unit ? [s.unit] : []))])].sort();
+    return {
+      systemd: snap.systemd,
+      ready: this.booted,
+      apps,
+      services,
+      orphans: snap.orphans.map((o) => o.unit).sort(),
+      units,
+      checkedAt: snap.checkedAt,
     };
   }
 
@@ -210,6 +237,7 @@ export class AppControl {
     const report: BootReport = { newBoot: false, adopted: [], started: [], deferred: [], failed: [], orphans: [] };
     await this.refresh();
     if (!this.systemd.available) {
+      this.booted = true;
       this.emit({ level: 'warn', type: 'launcher.unavailable', message: `systemd --user 不可用, 启动器只读: ${this.systemd.reason ?? ''}` });
       return report;
     }
@@ -226,6 +254,7 @@ export class AppControl {
     await this.runDeferred(report);
     report.orphans = (await this.snapshot()).orphans.map((s) => s.unit);
     writeAtomic(this.stateFile, `${JSON.stringify({ bootId, bootedAt: this.now() })}\n`);
+    this.booted = true;
     this.emit({
       level: report.failed.length ? 'warn' : 'info',
       type: 'launcher.boot',

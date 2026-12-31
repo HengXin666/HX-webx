@@ -286,12 +286,12 @@ export function createApiRouter(
     ok(res, viewOf(merged, health.get(merged.name).online));
   });
 
-  /** 查看服务日志（用户 2026-09-14 新增）：面板托管的日志落盘在 data/logs/<name>.log */
-  router.get('/services/:name/logs', (req: Request, res: Response) => {
+  /** 查看服务日志（用户 2026-09-14 新增）：落盘在 data/logs/<name>.log; 跑在 hx-app-svc-* unit 里的读 journald */
+  router.get('/services/:name/logs', async (req: Request, res: Response) => {
     const name = req.params.name as string;
     if (!registry.get(name)) return fail(res, 404, `服务不存在: ${name}`);
     const tail = Number(req.query.tail ?? 200);
-    ok(res, control.logs(name, Number.isFinite(tail) ? tail : 200));
+    ok(res, await control.logs(name, Number.isFinite(tail) ? tail : 200));
   });
 
   /**

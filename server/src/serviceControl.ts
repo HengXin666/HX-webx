@@ -8,7 +8,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Registry } from './registry.js';
 import type { RuntimeStore } from './runtime.js';
-import { detectHostContext, hostPath, readLogTail, scopeUnit, spawnService, terminateGroup, type HostContext } from './launcher.js';
+import { detectHostContext, hostPath, readLogTail, scopeUnit, shellWrapper, spawnService, terminateGroup, type HostContext } from './launcher.js';
+import type { UnitDriver } from './apps/units.js';
+import { serviceUnit } from './apps/types.js';
 import { findProcessOnPort, isProcessAlive, killProcess, waitForPortReady } from './processUtils.js';
 import { DEFAULT_KILL_CHECK_MS, DEFAULT_READY_TIMEOUT_MS, DEFAULT_STOP_GRACE_MS, serviceEnv } from './deployFields.js';
 import { runHostCommand, waitForExit } from './hostExec.js';
@@ -60,6 +62,8 @@ export class ServiceControl {
   readonly host: HostContext;
   /** One start in flight per service: a panel start racing a watchdog restart would bind the port twice */
   private starting = new Set<string>();
+  /** systemd --user, when reachable: new starts go to hx-app-svc-*.service instead of an hxwebx-*.scope */
+  private units: UnitDriver | null = null;
 
   constructor(
     private registry: Registry,
@@ -72,6 +76,15 @@ export class ServiceControl {
   /** Setter instead of a constructor argument: the watchdog needs this object first */
   setHooks(hooks: OpsHooks): void {
     this.opts.hooks = hooks;
+  }
+
+  /**
+   * Runs started before this keep their hxwebx-*.scope and are adopted by pid; each moves to its unit the
+   * next time it starts, so no running service is interrupted by the switch.
+   * See .agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md
+   */
+  setUnitDriver(driver: UnitDriver | null): void {
+    this.units = driver;
   }
 
   logFileFor(name: string): string {
@@ -131,15 +144,17 @@ export class ServiceControl {
     // Crash restarts skip preStart: the code did not change, and a long build would hold the watchdog tick
     if (svc.preStart && !opts.skipPreStart && via !== 'watchdog') await this.runPreStart(svc, via, logFile);
     const readyTimeoutMs = svc.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
-    let outcome;
+    let outcome: { pid: number; pgid: number | null; mode: string; unit?: string };
     try {
-      outcome = spawnService(this.host, {
-        workdir: svc.workdir,
-        command: svc.startCommand,
-        logFile,
-        env: serviceEnv(svc),
-        unit: scopeUnit(svc.name),
-      });
+      outcome = (await this.startUnit(svc)) ?? {
+        ...spawnService(this.host, {
+          workdir: svc.workdir,
+          command: svc.startCommand,
+          logFile,
+          env: serviceEnv(svc),
+          unit: scopeUnit(svc.name),
+        }),
+      };
     } catch (err) {
       throw new ServiceError(500, `启动失败: ${(err as Error).message}`);
     }
@@ -152,6 +167,7 @@ export class ServiceControl {
       command: svc.startCommand,
       mode: outcome.mode,
       state: 'running',
+      ...(outcome.unit ? { unit: outcome.unit } : {}),
       // Read fresh: onLaunchAttempt may have just re-armed a watchdog the previous record had given up on.
       // seenRunning is set now so a crash inside the first watchdog interval still counts
       respawn: {
@@ -164,7 +180,7 @@ export class ServiceControl {
     this.runtime.set(svc.name, run);
 
     const readyMs = await waitForPortReady(svc.host, svc.port, svc.protocol, svc.healthPath ?? '/', readyTimeoutMs);
-    const logTail = readLogTail(logFile, 40, 64 * 1024).content;
+    const logTail = outcome.unit ? (await this.journalTail(outcome.unit, 40)) : readLogTail(logFile, 40, 64 * 1024).content;
     const base = { name: svc.name, pid: outcome.pid, mode: outcome.mode, logFile, startedAt: run.startedAt, logTail };
 
     if (readyMs === null) {
@@ -198,6 +214,42 @@ export class ServiceControl {
       readyMs,
       warning: daemonized ? '启动命令已 fork 守护化（自身退出但端口在监听）；停止请用「杀死」按端口清理' : undefined,
     };
+  }
+
+  /**
+   * Starts the service as hx-app-svc-<slug>.service when systemd --user answers; null means fall back to a scope.
+   * Restart=no: crash supervision stays with the watchdog, which owns backoff and the circuit breaker.
+   * RemainAfterExit keeps the cgroup of a command that forks into the background, as the scope did
+   */
+  private async startUnit(svc: RegisteredService): Promise<{ pid: number; pgid: number; mode: string; unit: string } | null> {
+    const driver = this.units;
+    if (!driver || !(await driver.probe()).available) return null;
+    const unit = serviceUnit(svc.name);
+    // A previous run that exited under RemainAfterExit still holds the name
+    await driver.stop([unit]).catch(() => undefined);
+    await driver.resetFailed(unit);
+    await driver.startTransient({
+      unit,
+      description: `HX-webx 服务 ${svc.name}`,
+      exec: ['/bin/bash', '-lc', shellWrapper(svc.workdir!, svc.startCommand!)],
+      workdir: svc.workdir,
+      env: { ...serviceEnv(svc), HX_WEBX_LAUNCHED_FROM: process.env.HOSTNAME ?? 'hx-webx' },
+      restart: 'no',
+      restartSec: 1,
+      syslogId: unit.replace(/\.service$/, ''),
+      specHash: '',
+      remainAfterExit: true,
+    });
+    const pid = (await driver.show([unit]))[0]?.mainPid ?? null;
+    if (pid === null) {
+      const tail = await this.journalTail(unit, 15);
+      throw new Error(`${unit} 起来后没有主进程${tail ? `\n--- 日志 ---\n${tail}` : ''}`);
+    }
+    return { pid, pgid: pid, mode: this.host.mode, unit };
+  }
+
+  private async journalTail(unit: string, lines: number): Promise<string> {
+    return this.units ? (await this.units.journal([unit], lines).catch(() => [])).join('\n') : '';
   }
 
   /**
@@ -251,19 +303,56 @@ export class ServiceControl {
       throw new ServiceError(409, `${svc.name} 不是面板启动的（无托管记录），面板不会去杀别人起的进程；如需按端口清理请用「杀死」`);
     }
     const target = run.pgid ?? run.pid;
-    if (target === null) throw new ServiceError(409, `${svc.name} 的命令已自行守护化，没有可终止的 PID`);
+    if (target === null && !run.unit) throw new ServiceError(409, `${svc.name} 的命令已自行守护化，没有可终止的 PID`);
 
-    const result = await terminateGroup(target, {
-      graceMs: signal === 'SIGKILL' ? 0 : (svc.stopTimeoutMs ?? DEFAULT_STOP_GRACE_MS),
-      force: signal === 'SIGKILL',
-    });
+    const result = run.unit
+      ? await this.stopUnit(run.unit, target, signal)
+      : await terminateGroup(target!, {
+          graceMs: signal === 'SIGKILL' ? 0 : (svc.stopTimeoutMs ?? DEFAULT_STOP_GRACE_MS),
+          force: signal === 'SIGKILL',
+        });
     if (result.ok) {
       this.runtime.patch(svc.name, { state: 'stopped', stopRequested: true, exitAt: Date.now(), daemonized: false });
     } else {
       this.runtime.patch(svc.name, { state: 'failed', exitAt: Date.now() });
     }
     this.opts.hooks?.onStopped(svc.name, signal, result.message);
-    return { name: svc.name, signal, ok: result.ok, message: result.message, killedPids: [target] };
+    return { name: svc.name, signal, ok: result.ok, message: result.message, killedPids: target === null ? [] : [target] };
+  }
+
+  /** systemctl stop takes the whole cgroup, forked children included; SIGKILL goes to the group first */
+  private async stopUnit(unit: string, pid: number | null, signal: 'SIGTERM' | 'SIGKILL'): Promise<{ ok: boolean; message: string }> {
+    if (signal === 'SIGKILL' && pid !== null) await terminateGroup(pid, { force: true });
+    if (!this.units) return pid !== null ? terminateGroup(pid, { force: signal === 'SIGKILL' }) : { ok: false, message: `systemd --user 不可用, 停不了 ${unit}` };
+    try {
+      await this.units.stop([unit]);
+      await this.units.resetFailed(unit);
+    } catch (err) {
+      return { ok: false, message: `停止 ${unit} 失败: ${(err as Error).message}` };
+    }
+    if (pid !== null && isProcessAlive(pid)) return { ok: false, message: `${unit} 已停止, 但进程 ${pid} 仍存活` };
+    return { ok: true, message: `已停止 ${unit}` };
+  }
+
+  /**
+   * Units of every run with a live process, for the redeploy gate: the run's own unit, or the hxwebx-*.scope a
+   * run from before the launcher sits in (read from its cgroup)
+   */
+  claims(): { name: string; unit: string | null; pid: number | null }[] {
+    const out: { name: string; unit: string | null; pid: number | null }[] = [];
+    for (const [name, run] of this.runtime.list()) {
+      if (run.state !== 'running') continue;
+      const alive = run.pid !== null && isProcessAlive(run.pid);
+      if (!alive && !(run.daemonized && run.unit)) continue;
+      let unit = run.unit ?? null;
+      if (!unit && run.pid !== null) {
+        const placement = probeCgroup(run.pid);
+        const last = placement.status === 'unknown' ? '' : (placement.path.split('/').pop() ?? '');
+        unit = /\.(scope|service)$/.test(last) ? last : null;
+      }
+      out.push({ name, unit, pid: run.pid });
+    }
+    return out;
   }
 
   /**
@@ -333,10 +422,15 @@ export class ServiceControl {
     return removed;
   }
 
-  logs(name: string, tail: number): LogResult {
+  async logs(name: string, tail: number): Promise<LogResult> {
     const run = this.runtime.get(name);
+    const lines = Math.min(Math.max(tail, 1), 2000);
+    if (run?.unit && this.units) {
+      const content = await this.journalTail(run.unit, lines);
+      return { name, logFile: `journal:${run.unit}`, exists: true, size: content.length, truncated: false, content };
+    }
     const logFile = run?.logFile ?? this.logFileFor(name);
-    const r = readLogTail(logFile, Math.min(Math.max(tail, 1), 2000), 512 * 1024);
+    const r = readLogTail(logFile, lines, 512 * 1024);
     return { name, logFile, exists: r.exists, size: r.size, truncated: r.truncated, content: r.content };
   }
 }

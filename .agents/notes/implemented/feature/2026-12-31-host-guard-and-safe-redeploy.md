@@ -40,6 +40,7 @@ Status: implemented
    - 切换用 `up -d --no-build --force-recreate`; 撞名时 `docker rm -f` 占着名字的容器 (同名容器和 compose 残留的 `<id>_hx-webx`) 后**只重试一次**;
      up 之后容器不在运行就显式 `docker start` (就是那晚的故障形态)。
    - 健康闸门: 默认 120s 内容器的镜像 id 等于目标且 `/healthz` 通过。**`hx-webx:latest` 只在闸门通过后才指向新镜像**。
+     `/healthz` 之后还有接管闸门: 新 webx 要认领旧 webx 管的、仍在跑的每个 unit, 见 `2027-01-01-lossless-webx-upgrade.md`。
    - 闸门不过 → 切回 previous 并再过一次闸门, 成功则 latest 也指回 previous, 退出码 1; previous 也不健康 → 退出码 2, 交给守护按 latest 继续拉。
    - 任何一步崩掉, latest / previous 都仍指向跑通过的镜像, 再跑一次就收敛。
 4. **互斥**: redeploy 与 guard 共用 `~/.local/state/hx-webx/redeploy.lock` (flock); 守护在重建 unit 活着或锁被占时整遍跳过,
