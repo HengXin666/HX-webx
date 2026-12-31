@@ -57,4 +57,6 @@
 - 重建容器会断掉经 `/proxy/<name>/*` 代理的连接和 WebSocket, 以及面板自己的请求 (容器是 `network_mode: host`, 换版期间端口 36000 有几秒没人监听; 没有排空, 契约第 6 条缺口)。
   客户端恢复: 面板页面轮询, 自动重连; 被代理的页面刷新或由客户端自己重连。2026-12-28 断 hxoa 的事故就是这一条, 换版前先确认没有正在经代理的长连接
 - 被管程序 (启动器 APP, 面板服务, 已装 unit) 不断: 进程归 systemd --user, 不在容器的 cgroup 里; 新 webx 起来后按 unit 名和 pid 接管, 不重启它们
-- 换版期间点面板上的启停会失败 (面板不在), 稍后重试即可; 期间崩溃的启动器 APP 由 systemd 按各自 `Restart=` 拉起, 面板服务要等新 webx 的看护
+- 换版期间点面板上的启停会失败 (面板不在), 稍后重试即可; 期间崩溃的启动器 APP 由 systemd 按各自 `Restart=` 拉起; 面板服务的
+  `hx-app-svc-*.service` 是 `Restart=on-failure` (60s 内最多启动 5 次), 也由 systemd 拉起, 新 webx 按新的 MainPID 接管, 闸门照样认领它;
+  还在旧 `hxwebx-*.scope` 里的服务没有这层, 要等新 webx 的看护

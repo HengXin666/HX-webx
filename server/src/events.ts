@@ -43,6 +43,9 @@ export type OpsEventType =
   | 'service.circuit_open'
   | 'service.circuit_reset'
   | 'service.auto_disabled'
+  // A crashed hx-app-svc-* unit restarted by systemd, and systemd giving up at its start limit
+  | 'service.systemd_restarted'
+  | 'service.systemd_gave_up'
   // A managed process left in the panel's cgroup is killed with the panel container
   | 'service.cgroup_trapped'
   | 'watchdog.started'
