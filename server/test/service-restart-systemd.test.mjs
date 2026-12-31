@@ -132,7 +132,9 @@ try {
   for (let i = 0; i < 100 && !back; i++) {
     await sleep(200);
     const pid = mainPid();
-    if (prop('ActiveState') === 'active' && pid > 0 && (await events('service.systemd_gave_up')).length > 0 && (await answers())) back = pid;
+    // service.started via watchdog is logged once the watchdog's own start finished its ready wait
+    const byWatchdog = (await events('service.started')).some((e) => e.detail?.via === 'watchdog');
+    if (byWatchdog && prop('ActiveState') === 'active' && pid > 0 && (await events('service.systemd_gave_up')).length > 0 && (await answers())) back = pid;
   }
   t('after systemd gives up the watchdog logs it and brings the service back', back > 0, `${prop('ActiveState')}/${prop('SubState')} events ${JSON.stringify((await events('service.systemd_gave_up')).length)}`);
   view = (await api('GET', `/services/${name}`)).data;
