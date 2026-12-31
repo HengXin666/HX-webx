@@ -34,7 +34,7 @@ watchdog 里, webx 不在时崩掉的服务没人拉; 日志写 webx 打开的�
 4. **健康看护要 webx 在**: 有 `health.url` 的 APP 每个巡检周期探一次, 运行满 30s 后连续 3 次失败才 `restart`, 之后冷却 60s。
    进程退出的重启永远是 systemd 的事, 不靠 webx。
 5. **声明落盘** `data/apps.json` `{ schemaVersion, apps, rejected? }` (server/src/apps/registry.ts):
-   旧版本先复制成 `apps.json.bak-v<N>` 再按 `MIGRATIONS` 逐级迁移; 比本版新的或读不懂的文件只读运行, 绝不写回;
+   旧版本先复制成 `apps.json.bak-v<N>` 再逐级迁移 (加载器与 groups/reminders 共用, `server/src/versionedJson.ts`); 比本版新的或读不懂的文件只读运行, 绝不写回;
    解析不了的条目原样留在 `rejected` 里; 写入是 tmp + fsync + rename。
 6. **改了声明, 跑着的 unit 不动**: transient unit 带 `HX_APP_SPEC=<hash>` 环境变量, 与当前声明不同时标 `stale`,
    用户点重启时 stop 再按新声明建 unit。

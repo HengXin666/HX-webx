@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { MIN_INTERVAL_MINUTES, REMINDER_DELIVERS, ReminderEngine, SOUND_CHOICES } from '../reminders.js';
+import { ReadOnlyStoreError } from '../versionedJson.js';
 
 /**
  * 定时提醒端点。
@@ -25,6 +26,15 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  const fail = (res: Response, code: number, error: string): void => {
  res.status(code).json({ ok: false, error });
  };
+ /** Edits against a read-only reminders.json answer 409 with the reason */
+ const edit = (res: Response, run: () => void): void => {
+ try {
+ run();
+ } catch (err) {
+ if (!(err instanceof ReadOnlyStoreError)) throw err;
+ fail(res, err.status, err.message);
+ }
+ };
  const badDeliver = (body: Record<string, unknown>): boolean =>
  body.deliver !== undefined && !REMINDER_DELIVERS.includes(body.deliver as never);
 
@@ -36,6 +46,7 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  ...SOUND_CHOICES.filter((s) => engine.availableSounds().some((a) => a.file === s.file)),
  ],
  minIntervalMinutes: MIN_INTERVAL_MINUTES,
+ readOnly: engine.readOnly,
  });
  });
 
@@ -48,22 +59,26 @@ export function createReminderRouter(engine: ReminderEngine): Router {
  return fail(res, 400, 'intervalMinutes 必须是数字');
  }
  if (badDeliver(body)) return fail(res, 400, "deliver 只能是 'webx' 或 'island'");
- ok(res, engine.create(body as never));
+ edit(res, () => ok(res, engine.create(body as never)));
  });
 
  router.put('/:id', (req: Request, res: Response) => {
  if (badDeliver((req.body ?? {}) as Record<string, unknown>)) {
  return fail(res, 400, "deliver 只能是 'webx' 或 'island'");
  }
+ edit(res, () => {
  const updated = engine.update(req.params.id as string, (req.body ?? {}) as never);
  if (!updated) return fail(res, 404, `提醒不存在: ${req.params.id}`);
  ok(res, updated);
  });
+ });
 
  router.delete('/:id', (req: Request, res: Response) => {
+ edit(res, () => {
  const removed = engine.remove(req.params.id as string);
  if (!removed) return fail(res, 404, `提醒不存在: ${req.params.id}`);
  ok(res, { id: req.params.id, removed: true });
+ });
  });
 
  /**

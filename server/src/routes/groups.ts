@@ -12,6 +12,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { GroupStore } from '../groups.js';
+import { ReadOnlyStoreError } from '../versionedJson.js';
 import { Registry } from '../registry.js';
 import { HealthMonitor } from '../health.js';
 import type { GroupControl } from '../groupControl.js';
@@ -107,13 +108,26 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    const merged = groups.upsert(entry);
+    let merged: ServiceGroup;
+    try {
+      merged = groups.upsert(entry);
+    } catch (err) {
+      if (err instanceof ReadOnlyStoreError) return fail(res, err.status, err.message);
+      throw err;
+    }
     ok(res, viewOf(merged, new Map()));
   });
 
   router.delete('/groups/:name', (req: Request, res: Response) => {
     const name = req.params.name as string;
-    if (!groups.delete(name)) return fail(res, 404, `服务组不存在: ${name}`);
+    let removed: boolean;
+    try {
+      removed = groups.delete(name);
+    } catch (err) {
+      if (err instanceof ReadOnlyStoreError) return fail(res, err.status, err.message);
+      throw err;
+    }
+    if (!removed) return fail(res, 404, `服务组不存在: ${name}`);
     // 删组只删【编排】。成员的进程一个都不动 —— 这与 DELETE /services 的语义一致。
     ok(res, { removed: true, hint: '组已删除；成员的进程未受影响（要停服务请用组「停止」或单个服务的停止/杀死）' });
   });

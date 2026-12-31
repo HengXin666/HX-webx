@@ -9,67 +9,72 @@
  * - 组没有运行态：组的跑没跑完全由成员的运行态聚合出来（见 groupControl.buildGroupView），
  *   所以它永远不会和 runtime.json 失配 —— 这也是「不落运行态」这条规则的回报。
  *
- * 版本身份与 registry/runtime 一致：结构变了就 +1，旧文件整份丢弃重建，
- * 绝不拿旧结构硬读（否则升级后会出现字段半新半旧的幽灵组）。
+ * 版本: 旧版本按迁移链升上来并留 .bak-v<N>, 更新的版本或读不懂就只读, 不覆盖;
+ * 见 .agents/notes/implemented/architecture/2027-01-01-versioned-state-files.md
  *
  * 决策见 .agents/notes/implemented/feature/2026-09-15-service-groups-and-autostart.md
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ServiceGroup } from './types.js';
+import { loadVersioned, ReadOnlyStoreError, versionKey, writeAtomic, type RawFile, type VersionedLoad } from './versionedJson.js';
 
-/** 存储结构版本：结构变了就 +1，旧文件会被直接丢弃重建 */
 export const GROUPS_VERSION = 1;
+
+/** A file without a version key has the v1 shape: the key was there from the first release */
+const SPEC = { current: GROUPS_VERSION, migrations: { 0: (raw: RawFile) => raw }, versionOf: versionKey('version') };
 
 /** 组名与注册名同一套规范（组名会出现在 URL 与日志里） */
 const GROUP_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
-interface FileShape {
-  version: number;
-  updatedAt: number;
-  groups: ServiceGroup[];
-}
-
 export class GroupStore {
   private file: string;
-  private tmpFile: string;
   private groups = new Map<string, ServiceGroup>();
+  /** Top-level keys this version does not know, and entries it cannot read; both written back untouched */
+  private extra: RawFile = {};
+  private rejected: unknown[] = [];
+  readonly loadInfo: VersionedLoad;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.file = join(dataDir, 'groups.json');
-    this.tmpFile = `${this.file}.tmp`;
+    this.loadInfo = loadVersioned(this.file, SPEC, 'version');
     this.load();
   }
 
+  /** Why writes are refused, or null */
+  get readOnly(): string | null {
+    return this.loadInfo.state === 'readOnly' ? this.loadInfo.reason : null;
+  }
+
   private load(): void {
-    if (!existsSync(this.file)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf-8')) as FileShape;
-      if (raw.version !== GROUPS_VERSION) {
-        console.warn(`[groups] 版本不符 (${raw.version} != ${GROUPS_VERSION})，丢弃重建服务组`);
-        return;
+    const l = this.loadInfo;
+    if (l.state === 'absent' || !l.body) return;
+    const { version: _v, updatedAt: _u, groups, ...extra } = l.body;
+    this.extra = extra;
+    for (const g of Array.isArray(groups) ? groups : []) {
+      if (g && typeof g === 'object' && typeof (g as ServiceGroup).name === 'string') {
+        this.groups.set((g as ServiceGroup).name, normalizeGroup(g as ServiceGroup));
+      } else {
+        this.rejected.push(g);
       }
-      for (const g of raw.groups ?? []) {
-        if (g && typeof g.name === 'string') this.groups.set(g.name, normalizeGroup(g));
-      }
-    } catch (err) {
-      console.warn('[groups] 读取失败（将重建）:', (err as Error).message);
     }
+    if (l.state === 'ok' && l.migratedFrom !== null) this.persist();
+  }
+
+  private assertWritable(): void {
+    if (this.readOnly) throw new ReadOnlyStoreError(this.readOnly);
   }
 
   private persist(): void {
-    try {
-      const payload: FileShape = {
-        version: GROUPS_VERSION,
-        updatedAt: Date.now(),
-        groups: [...this.groups.values()],
-      };
-      writeFileSync(this.tmpFile, JSON.stringify(payload, null, 2), 'utf-8');
-      renameSync(this.tmpFile, this.file);
-    } catch (err) {
-      console.error('[groups] 落盘失败:', (err as Error).message);
-    }
+    this.assertWritable();
+    const payload = {
+      ...this.extra,
+      version: GROUPS_VERSION,
+      updatedAt: Date.now(),
+      groups: [...this.groups.values(), ...this.rejected],
+    };
+    writeAtomic(this.file, JSON.stringify(payload, null, 2));
   }
 
   static isValidName(name: string): boolean {
@@ -82,6 +87,7 @@ export class GroupStore {
 
   /** 注册 / 更新一个组 */
   upsert(group: ServiceGroup): ServiceGroup {
+    this.assertWritable();
     const prev = this.groups.get(group.name);
     const merged = normalizeGroup({
       ...(prev ?? {}),
@@ -96,6 +102,7 @@ export class GroupStore {
   }
 
   delete(name: string): boolean {
+    this.assertWritable();
     const existed = this.groups.delete(name);
     if (existed) this.persist();
     return existed;
@@ -124,6 +131,8 @@ export class GroupStore {
    * （成员为空数组的组会被保留 —— 面板显示"空组"，用户自己决定删不删。）
    */
   removeMemberEverywhere(serviceName: string): string[] {
+    // Read-only: leave the members; the view already marks a missing one as missing
+    if (this.readOnly) return [];
     const touched: string[] = [];
     for (const [name, g] of this.groups) {
       if (!g.members.includes(serviceName)) continue;
