@@ -1,6 +1,8 @@
 /**
  * The one owner that brings services up: the boot pass starts pinned services, the 5s loop restarts
  * crashed managed runs as supervisor.ts decides, and every lifecycle action lands in the event log.
+ * A run in an hx-app-svc-*.service is restarted by systemd first; each tick follows it to its new MainPID and
+ * only a unit systemd gave up on reaches the supervisor (serviceUnits.ts).
  * Restart delays are slept inside the tick, not scheduled, so a stop pressed meanwhile always wins.
  * See .agents/notes/implemented/feature/2026-12-10-pinned-one-owner.md
  */
@@ -22,6 +24,7 @@ import {
   type OpsWatchdogItem,
 } from './supervisor.js';
 import type { RegisteredService } from './types.js';
+import type { UnitSync } from './serviceUnits.js';
 import { checkHealth } from './processUtils.js';
 import { escapeEnabled, waitForUserBus } from './cgroup.js';
 
@@ -142,8 +145,10 @@ export class Watchdog implements OpsHooks {
     this.ticking = true;
     let acted = 0;
     try {
+      const synced = await this.syncUnits();
       for (const svc of this.deps.registry.list()) {
         try {
+          if (synced.get(svc.name)?.kind === 'restarting') continue;
           if (await this.handle(svc)) acted += 1;
         } catch (err) {
           // One bad service must not freeze healing for the rest
@@ -160,6 +165,44 @@ export class Watchdog implements OpsHooks {
       this.ticking = false;
     }
     return acted;
+  }
+
+  /** Moves unit runs to what systemd did since the last pass and logs it; runs at boot before adoption too */
+  async syncUnits(): Promise<Map<string, UnitSync>> {
+    let synced: Map<string, UnitSync>;
+    try {
+      synced = await this.deps.control.syncUnits();
+    } catch (err) {
+      this.deps.events.append({ level: 'warn', type: 'watchdog.error', message: `读取服务 unit 状态失败: ${(err as Error).message}` });
+      return new Map();
+    }
+    for (const [name, s] of synced) {
+      if (s.kind === 'restarted') {
+        const unit = this.deps.runtime.get(name)?.unit ?? '';
+        this.deps.events.append({
+          level: 'warn',
+          type: 'service.systemd_restarted',
+          service: name,
+          message: `${name} 崩溃后已由 systemd 拉起（${unit}, PID ${s.prevPid ?? '?'} → ${s.pid}, 累计 ${s.nRestarts} 次）`,
+          detail: { unit, pid: s.pid, prevPid: s.prevPid, nRestarts: s.nRestarts },
+        });
+        await this.notify('info', name, {
+          kind: 'service.restarted',
+          title: `服务已自动重启：${name}`,
+          body: `崩溃后由 systemd 拉起（PID ${s.pid}, ${unit} 累计重启 ${s.nRestarts} 次）`,
+          tag: `hx-webx:restart:${name}`,
+        });
+      } else if (s.kind === 'gave-up') {
+        this.deps.events.append({
+          level: 'error',
+          type: 'service.systemd_gave_up',
+          service: name,
+          message: `${name} 连续崩溃, systemd 达到启动次数上限后放弃（重启 ${s.nRestarts} 次, ${s.result}）; 交给看护的熔断处理`,
+          detail: { nRestarts: s.nRestarts, result: s.result },
+        });
+      }
+    }
+    return synced;
   }
 
   /**

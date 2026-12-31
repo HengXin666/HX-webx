@@ -149,6 +149,7 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
   否则回到 `hx-webx:previous`。启动器的 APP 全在 systemd 里, 切换期间零停机
 - **apps.json**: `schemaVersion` 只增不减。新版第一次读到旧文件时先写 `apps.json.bak-v<N>`, 再逐级迁移, tmp + rename 落盘;
   回滚到旧版时它看到更高的版本只读运行不写回; 不认识的键原样写回, 所以降级再升级不丢数据
-- **面板服务**: 新启动进 `hx-app-svc-<name>.service` (`Restart=no`, 看护仍归 watchdog; `RemainAfterExit=yes`, 守护化的子进程留在 cgroup);
+- **面板服务**: 新启动进 `hx-app-svc-<name>.service` (`Restart=on-failure`, `RestartSec=2`, 60s 内最多启动 5 次; webx 不在时崩溃也由 systemd 拉起,
+  看护每轮跟随新的 MainPID, systemd 放弃后才按熔断接手; `RemainAfterExit=yes`, 守护化的子进程留在 cgroup);
   已在 `hxwebx-*.scope` 里的按 pid 接管, 下次启动时迁入。这些 unit 算服务认领的, 不是孤儿
 - **被管 APP**: AppImage 换新文件 (主人习惯的软链 `HX-Pxy.AppImage -> HX-Pxy-x.y.z.AppImage`), 然后在面板点重启

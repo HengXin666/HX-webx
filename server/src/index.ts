@@ -397,8 +397,10 @@ app.listen(PORT, () => {
     console.log('  ******************************************************');
   }
   console.log('──────────────────────────────────────────────');
-  apps
-    .boot()
+  // Unit runs follow systemd first, so claims are only ready once restarts that happened while webx was down are seen
+  watchdog
+    .syncUnits()
+    .then(() => apps.boot())
     .then((r) => console.log(`  启动器:    接管 ${r.adopted.length}, 自启 ${r.started.length}, 孤儿 ${r.orphans.length}${r.newBoot ? ' (宿主新开机)' : ''}`))
     .catch((err: Error) => console.error('[apps] 接管失败:', err.message))
     .finally(() => setInterval(() => void apps.tick().catch(() => undefined), APP_TICK_MS).unref());

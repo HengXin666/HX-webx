@@ -452,6 +452,9 @@ POST /api/ops/notify/test                   // 发一条测试通知（真实 DB
   留着旧账会让第一次崩溃就直接熔断。
 - **守护化的服务（命令 fork 后自身退出）不进看护**：它没有可查的 PID，
   "端口不通"分不清是死了还是没起完。
+- **跑在 `hx-app-svc-<name>.service` 里的服务先由 systemd 重启**（`Restart=on-failure`, 2s 后, 60s 内最多启动 5 次; webx 不在也照样）。
+  看护每轮读 unit 的 MainPID, 跟到新进程并记 `service.systemd_restarted`; systemd 达到上限放弃后记 `service.systemd_gave_up`,
+  这时才算一次崩溃, 走上表的熔断和退避。正常退出 (退出码 0) 不由 systemd 重启, 仍按上表处理。
 
 **事件流是什么、不是什么**：它记的是**编排层动作**（启动 / 停止 / 崩溃重启 / 熔断 /
 看护停用 / 通知结果 / 自启编排），每条都带服务端时间戳，落盘

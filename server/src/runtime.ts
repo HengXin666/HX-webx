@@ -91,7 +91,8 @@ export class RuntimeStore {
     const changed: string[] = [];
     for (const [name, run] of this.runs) {
       if (run.state !== 'running' && run.state !== 'failed') continue;
-      if (run.daemonized || run.pid === null || run.pid === selfPid) continue;
+      // A unit run may have been restarted by systemd under a new pid; serviceUnits.ts reconciles it
+      if (run.unit || run.daemonized || run.pid === null || run.pid === selfPid) continue;
       if (isProcessAlive(run.pid)) continue;
       this.runs.set(name, { ...run, state: 'stopped', pid: null, pgid: null, exitAt: run.exitAt ?? Date.now() });
       changed.push(name);

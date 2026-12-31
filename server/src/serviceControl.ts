@@ -17,7 +17,11 @@ import { runHostCommand, waitForExit } from './hostExec.js';
 import { defaultRespawn, respawnOfRun } from './supervisor.js';
 import { buildRunView } from './runView.js';
 import { probeCgroup, trapReason } from './cgroup.js';
+import { syncUnitRuns, type UnitSync } from './serviceUnits.js';
 import type { CgroupPlacement, KillByPortResult, KillResult, LaunchResult, LogResult, ManagedRun, RegisteredService, RunView, StopResult } from './types.js';
+
+/** systemd's delay before restarting a crashed service unit */
+export const SERVICE_RESTART_SEC = 2;
 
 /** preStart is a build step, so it gets minutes rather than the start window */
 export const PRESTART_TIMEOUT_MS = 10 * 60_000;
@@ -64,6 +68,8 @@ export class ServiceControl {
   private starting = new Set<string>();
   /** systemd --user, when reachable: new starts go to hx-app-svc-*.service instead of an hxwebx-*.scope */
   private units: UnitDriver | null = null;
+  private syncing: Promise<Map<string, UnitSync>> | null = null;
+  private bootSynced = false;
 
   constructor(
     private registry: Registry,
@@ -85,6 +91,24 @@ export class ServiceControl {
    */
   setUnitDriver(driver: UnitDriver | null): void {
     this.units = driver;
+  }
+
+  /**
+   * Reads every unit run's state from systemd (one call, shared by concurrent callers). Empty when systemd is
+   * out of reach; the first pass that reaches it is the boot reconcile for unit runs
+   */
+  syncUnits(): Promise<Map<string, UnitSync>> {
+    this.syncing ??= (async () => {
+      const driver = this.units;
+      if (!driver || !this.runtime.list().some(([, r]) => r.unit)) return new Map<string, UnitSync>();
+      if (!(await driver.probe()).available) return new Map<string, UnitSync>();
+      const out = await syncUnitRuns(this.runtime, driver, !this.bootSynced);
+      this.bootSynced = true;
+      return out;
+    })().finally(() => {
+      this.syncing = null;
+    });
+    return this.syncing;
   }
 
   logFileFor(name: string): string {
@@ -185,6 +209,8 @@ export class ServiceControl {
 
     if (readyMs === null) {
       if (!isProcessAlive(outcome.pid)) {
+        // A command that dies at once must not keep systemd cycling through its start limit
+        if (outcome.unit) await this.units?.stop([outcome.unit]).catch(() => undefined);
         this.runtime.patch(svc.name, { state: 'failed', pid: null, exitAt: Date.now() });
         const tail = logTail.trim().split('\n').slice(-15).join('\n');
         const reason = `启动失败：进程已退出（命令: ${svc.startCommand}）`;
@@ -218,8 +244,9 @@ export class ServiceControl {
 
   /**
    * Starts the service as hx-app-svc-<slug>.service when systemd --user answers; null means fall back to a scope.
-   * Restart=no: crash supervision stays with the watchdog, which owns backoff and the circuit breaker.
-   * RemainAfterExit keeps the cgroup of a command that forks into the background, as the scope did
+   * Restart=on-failure: systemd restarts a crash even while webx is down, up to 5 starts in 60s; the watchdog
+   * follows the new MainPID and takes over once systemd gives up (serviceUnits.ts). A clean exit is not restarted
+   * by systemd. RemainAfterExit keeps the cgroup of a command that forks into the background, as the scope did
    */
   private async startUnit(svc: RegisteredService): Promise<{ pid: number; pgid: number; mode: string; unit: string } | null> {
     const driver = this.units;
@@ -234,8 +261,8 @@ export class ServiceControl {
       exec: ['/bin/bash', '-lc', shellWrapper(svc.workdir!, svc.startCommand!)],
       workdir: svc.workdir,
       env: { ...serviceEnv(svc), HX_WEBX_LAUNCHED_FROM: process.env.HOSTNAME ?? 'hx-webx' },
-      restart: 'no',
-      restartSec: 1,
+      restart: 'on-failure',
+      restartSec: SERVICE_RESTART_SEC,
       syslogId: unit.replace(/\.service$/, ''),
       specHash: '',
       remainAfterExit: true,
@@ -343,7 +370,8 @@ export class ServiceControl {
     for (const [name, run] of this.runtime.list()) {
       if (run.state !== 'running') continue;
       const alive = run.pid !== null && isProcessAlive(run.pid);
-      if (!alive && !(run.daemonized && run.unit)) continue;
+      // A unit run is claimed by name: systemd may be restarting it under a new pid right now
+      if (!alive && !run.unit) continue;
       let unit = run.unit ?? null;
       if (!unit && run.pid !== null) {
         const placement = probeCgroup(run.pid);
@@ -391,6 +419,9 @@ export class ServiceControl {
       };
     }
 
+    // A SIGKILL is a failure to systemd, which would restart the unit right after this kill
+    const unit = this.runtime.get(svc.name)?.unit;
+    if (unit) await this.units?.stop([unit]).catch(() => undefined);
     const released = this.releaseRun(svc.name);
     this.opts.hooks?.onKilled(svc.name, signal, results.map((r) => r.pid), false);
     return { ok: true, name: svc.name, signal, results, released };

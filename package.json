@@ -40,6 +40,8 @@
     "test:upgrade": "node server/test/upgrade.test.mjs",
     "test:state-files": "node server/test/state-files.test.mjs",
     "test:upgrade-systemd": "node server/test/upgrade-systemd.test.mjs",
+    "test:service-units": "node server/test/service-units.test.mjs",
+    "test:service-restart-systemd": "node server/test/service-restart-systemd.test.mjs",
     "test:redeploy": "bash scripts/test/test-redeploy.sh"
   },
   "keywords": [

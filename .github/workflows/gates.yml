@@ -60,6 +60,7 @@ jobs:
           npm run test:discover
           npm run test:upgrade
           npm run test:state-files
+          npm run test:service-units
           npm run test:redeploy
 
       # The launcher's decoupling claim needs a real user manager: webx is SIGKILLed and its apps must live on
@@ -70,6 +71,7 @@ jobs:
           for _ in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
           HX_WEBX_REQUIRE_SYSTEMD=1 npm run test:apps-systemd
           HX_WEBX_REQUIRE_SYSTEMD=1 npm run test:upgrade-systemd
+          HX_WEBX_REQUIRE_SYSTEMD=1 npm run test:service-restart-systemd
           npm run test:cgroup
 
       - name: Agent Note gates
