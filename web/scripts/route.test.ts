@@ -14,6 +14,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 console.log('1. every page round-trips');
 const pages: Route[] = [
   { page: 'overview' },
+  { page: 'apps' },
   { page: 'services' },
   { page: 'service-new' },
   { page: 'service', name: 'gh-pool', tab: 'overview' },

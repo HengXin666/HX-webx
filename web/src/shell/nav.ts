@@ -1,6 +1,6 @@
 // Sidebar sections; the label of the active page also feeds the breadcrumb
 import type { LucideIcon } from 'lucide-react';
-import { AlarmClock, Bell, Cpu, LayoutDashboard, Layers, Plug, ScrollText, Server, Settings, ShieldCheck } from 'lucide-react';
+import { AlarmClock, Bell, Cpu, LayoutDashboard, Layers, Plug, Rocket, ScrollText, Server, Settings, ShieldCheck } from 'lucide-react';
 import { href, type Route } from '../route';
 
 export type BadgeKey = 'attention' | 'services' | 'watchdog' | 'unread' | 'reminders';
@@ -17,6 +17,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
   {
     items: [
       { label: '总览', to: href({ page: 'overview' }), icon: LayoutDashboard, match: (r) => r.page === 'overview', badge: 'attention' },
+      { label: '启动器', to: href({ page: 'apps' }), icon: Rocket, match: (r) => r.page === 'apps' },
       { label: '服务', to: href({ page: 'services' }), icon: Server, match: (r) => r.page.startsWith('service'), badge: 'services' },
       { label: '部署', to: href({ page: 'groups' }), icon: Layers, match: (r) => r.page.startsWith('group') },
     ],

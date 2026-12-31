@@ -122,6 +122,15 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 
 `AppView` 里的占用: `memoryBytes` (各实例 `MemoryCurrent` 之和), `cpuPercent` (占一个核的百分比), `nRestarts` (systemd 重启次数)
 
+## 界面
+
+`/apps`, 决策见 `.agents/notes/implemented/feature/2027-01-01-launcher-ui.md`
+
+- 搜索 (`/` 聚焦, 回车启动或打开第一个匹配), 按桌面程序 / 服务 / 运行中筛选, 置顶区在前
+- 磁贴: 图标角上的状态点, 状态文字, 内存与 CPU, 第一动作一键 (启动 / 打开), 重启, 停止, 日志
+- 日志停靠在网格右侧, 不遮挡网格; 发现在网格上方就地展开, 勾选后导入
+- 地址带全部视图状态: `?q`, `?kind`, `?log=<id>`, `?discover=1`
+
 ## 解耦的证据
 
 `server/test/apps-systemd.test.mjs` 在 CI 的真 systemd --user 上跑:

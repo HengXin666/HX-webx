@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { Button } from '@hx/ui/ui/button';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@hx/ui/ui/command';
 import { Kbd } from '@hx/ui/ui/kbd';
-import { Layers, Plus, Search } from 'lucide-react';
+import { Layers, Plus, Rocket, Search } from 'lucide-react';
+import type { AppsSnapshot } from '../appTypes';
 import { useCore } from '../data/hooks';
+import { useResource } from '../data/store';
 import { groupHref, href, serviceHref } from '../route';
 import { navigate } from '../router';
 import { ServiceIcon } from '../ui/ServiceIcon';
@@ -13,6 +15,7 @@ import { NAV } from './nav';
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const { services, groups } = useCore();
+  const apps = useResource<AppsSnapshot>(open ? 'apps' : null, 5000).data?.apps ?? [];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -56,6 +59,16 @@ export function CommandPalette() {
               </CommandItem>
             ))}
           </CommandGroup>
+          {apps.length > 0 && (
+            <CommandGroup heading="启动器">
+              {apps.map((a) => (
+                <CommandItem key={a.id} value={`app ${a.title} ${a.id}`} onSelect={() => go(href({ page: 'apps' }, { q: a.title }))}>
+                  <Rocket /> {a.title}
+                  <span className="ml-auto text-xs text-muted-foreground">{a.state === 'running' ? '运行中' : ''}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
           <CommandGroup heading="服务">
             {services.map((s) => (
               <CommandItem key={s.name} value={`svc ${s.name} ${s.port} ${s.description ?? ''}`} onSelect={() => go(serviceHref(s.name))}>
