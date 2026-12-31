@@ -21,6 +21,7 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 | `server/src/apps/spec.ts` | 入口校验: API 请求体与 `apps.json` 条目解析成 `AppSpec`; 声明的 hash |
 | `server/src/apps/registry.ts` | `data/apps.json` 读写, 版本迁移与备份 |
 | `server/src/apps/units.ts` | 唯一碰 systemd 的地方 |
+| `server/src/apps/discover.ts` | 桌面 APP 发现: 菜单项, `~/Apps` 里的 AppImage, 已装的 hx-* unit |
 | `server/src/apps/control.ts` | 启停, 重启, 接管, 健康看护, 视图 |
 | `server/src/routes/apps.ts` | `/api/apps` |
 
@@ -105,6 +106,21 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 | POST | `/api/apps/:id/stop` | 停掉这个 APP 的全部实例 (含菜单实例) |
 | POST | `/api/apps/:id/restart` | `stale` 时按新声明重建 |
 | GET | `/api/apps/:id/logs?lines=200` | journald 尾部 |
+| GET | `/api/apps/:id/icon` | 已登记 APP 的图标 |
+| GET | `/api/apps/discover` | 发现结果, 每项带 `registeredAs` (已登记时是 APP id) |
+| POST | `/api/apps/import` | `{ keys: string[], pinned?: boolean }`, 返回 `{ imported, skipped }` |
+| GET | `/api/apps-icon?path=` | 发现结果里的图标 (路径必须出现在发现结果里) |
+
+## 发现
+
+决策见 `.agents/notes/implemented/feature/2027-01-01-launcher-desktop-discovery.md`
+
+- 用户菜单项 `~/.local/share/applications/*.desktop`: AppImage, `~/Apps` 下的程序, 或 hx 开头的
+- `~/Apps` 里没有菜单项的 AppImage, 带版本号的副本和软链归为一个
+- `~/.config/systemd/user/hx-*.service` 中没被认领的, 作为后台服务
+- 菜单项与 unit 命令行完全相同 (如 HX-Island) 时用 `runner: unit`, 不另起一份
+
+`AppView` 里的占用: `memoryBytes` (各实例 `MemoryCurrent` 之和), `cpuPercent` (占一个核的百分比), `nRestarts` (systemd 重启次数)
 
 ## 解耦的证据
 

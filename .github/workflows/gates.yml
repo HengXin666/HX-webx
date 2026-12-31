@@ -57,6 +57,7 @@ jobs:
           npm run test:snapshot
           npm run test:sessionheader
           npm run test:apps
+          npm run test:discover
 
       # The launcher's decoupling claim needs a real user manager: webx is SIGKILLed and its apps must live on
       - name: Launcher survives webx (systemd --user)

@@ -24,7 +24,7 @@ import { createReminderRouter } from './routes/reminders.js';
 import { ResourceMonitor, RESOURCE_SAMPLE_MS } from './resources.js';
 import { createResourceRouter } from './routes/resources.js';
 import { openBrowser } from './processUtils.js';
-import { detectHostContext } from './launcher.js';
+import { detectHostContext, hostPath } from './launcher.js';
 import { trapReason } from './cgroup.js';
 import { Auth } from './auth.js';
 import { createGuard } from './guard.js';
@@ -43,6 +43,7 @@ import { mkdirSync } from 'node:fs';
 import { AppRegistry } from './apps/registry.js';
 import { AppControl } from './apps/control.js';
 import { SystemdUserDriver, hostExec } from './apps/units.js';
+import { Discovery } from './apps/discover.js';
 import { createAppRouter } from './routes/apps.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -202,7 +203,15 @@ const apps = new AppControl({
   dataDir: DATA_DIR,
   onEvent: (e) => events.append({ level: e.level, type: e.type, message: e.message, ...(e.app ? { service: e.app } : {}) }),
 });
-app.use('/api', createAppRouter({ registry: appRegistry, control: apps }));
+app.use(
+  '/api',
+  createAppRouter({
+    registry: appRegistry,
+    control: apps,
+    discovery: new Discovery({ home: control.host.home, hostRoot: control.host.hostRoot }),
+    hostPath: (p) => hostPath(control.host, p),
+  }),
+);
 
 // ---- 聚合快照 / 通知渠道与通知中心 / 重新部署 ----
 app.use(
