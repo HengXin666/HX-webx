@@ -572,7 +572,7 @@ GET /api/info
 }
 ```
 
-- `build.commit`：容器镜像构建时的提交（`scripts/redeploy.sh` 写入，工作树有改动时带 `-dirty`）；
+- `build.commit`：容器镜像构建时的完整提交号（CI 构建镜像时写入）；
   不是这样构建的镜像为 `null`。升级后先核对它，确认跑的是预期的代码。
 - `cgroupTrapped`：仍在面板容器 cgroup 里的托管服务名。它们**会随面板重启或重建一起停**
   （通常是宿主当时没有 user bus）；事件流里同时有 `service.cgroup_trapped` 警告。
@@ -580,7 +580,7 @@ GET /api/info
 
 ### 2.9b 升级面板自己（宿主上）
 
-- 升级用 `scripts/redeploy.sh`，**不要用 `docker compose up -d --build`**：先构建再切换，
+- 升级用 `scripts/redeploy.sh [提交]`，**不要用 `docker compose up -d --build`**：镜像只在 CI 构建，脚本按提交拉 `ghcr.io/hengxin666/hx-webx:<sha>` 并核对 revision 再切换，
   `/healthz` 不过就回滚到上一个健康镜像；默认在独立的 `systemd --user` 单元里跑，
   日志 `~/.local/state/hx-webx/redeploy.log`。退出码：0 成功，1 新镜像失败已回滚，2 回滚也失败（交给守护继续拉）。
 - 守护一条命令装好：`scripts/install-guard.sh`；日志 `~/.local/state/hx-webx/guard.log`。

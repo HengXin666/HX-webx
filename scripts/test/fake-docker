@@ -1,23 +1,31 @@
 #!/usr/bin/env bash
-# Stand-in for docker in test-redeploy.sh: images are files under $FAKE/images, the container is $FAKE/running
+# Stand-in for docker in test-redeploy.sh: images are files under $FAKE/images, the container is $FAKE/running,
+# the registry is $FAKE/registry/<ref> (image id), revision labels are $FAKE/labels/<id>
 set -euo pipefail
-resolve() { if [ -f "$FAKE/images/$1" ]; then cat "$FAKE/images/$1"; elif [ -f "$FAKE/ids/$1" ]; then echo "$1"; else return 1; fi; }
+k() { printf '%s' "${1//\//_}"; }   # a ref as a file name
+resolve() { if [ -f "$FAKE/images/$(k "$1")" ]; then cat "$FAKE/images/$(k "$1")"; elif [ -f "$FAKE/ids/$1" ]; then echo "$1"; else return 1; fi; }
 echo "docker $* (HX_WEBX_IMAGE=${HX_WEBX_IMAGE:-})" >>"$FAKE/calls"
 case "$1" in
   compose)
     shift; while [ "${1:-}" = -f ]; do shift 2; done
     case "$1" in
-      build) mkdir -p "$FAKE/images" "$FAKE/ids"; touch "$FAKE/ids/new"; echo new >"$FAKE/images/$HX_WEBX_IMAGE" ;;
+      build) echo "fake docker: redeploy must not build" >&2; exit 1 ;;
       up) resolve "$HX_WEBX_IMAGE" >"$FAKE/running" ;;
     esac ;;
-  image) [ "$2" = inspect ] || exit 1; resolve "${@: -1}" ;;
+  pull)
+    ref="$2"; [ -f "$FAKE/registry/$(k "$ref")" ] || { echo "manifest unknown: $ref" >&2; exit 1; }
+    id="$(cat "$FAKE/registry/$(k "$ref")")"; touch "$FAKE/ids/$id"; echo "$id" >"$FAKE/images/$(k "$ref")" ;;
+  image)
+    [ "$2" = inspect ] || exit 1
+    id="$(resolve "${@: -1}")"
+    case "${4:-}" in *Labels*) cat "$FAKE/labels/$id" 2>/dev/null || echo "" ;; *) echo "$id" ;; esac ;;
   inspect)
     case "$3" in
       '{{.Image}}') [ -s "$FAKE/running" ] && cat "$FAKE/running" ;;
       '{{.State.Running}}') echo true ;;
       *) echo /hx-webx ;;
     esac ;;
-  tag) id="$(resolve "$2")"; echo "$id" >"$FAKE/images/$3" ;;
+  tag) id="$(resolve "$2")"; echo "$id" >"$FAKE/images/$(k "$3")" ;;
   ps|start|rm) ;;
   *) echo "fake docker: unsupported $*" >&2; exit 1 ;;
 esac

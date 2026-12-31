@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Rebuild and switch the hx-webx container without leaving it half-done:
-# build first, record the running image as hx-webx:previous and the units the running webx manages,
+# Switch the hx-webx container to the image CI built for a commit, without leaving it half-done:
+# pull ghcr.io/hengxin666/hx-webx:<sha> and check its revision label first (nothing is built here),
+# record the running image as hx-webx:previous and the units the running webx manages,
 # recreate, wait for /healthz and for the new webx to claim every one of those units that still runs,
 # roll back to previous when either never happens. Managed apps and services run in systemd --user,
 # so none of them stops during the switch. See docs/UPGRADE.md
@@ -8,7 +9,9 @@
 # launched it from the panel) going down mid-switch. --foreground runs it in this shell.
 # Rerunnable: hx-webx:latest only moves after a healthy switch, so a crash at any step
 # leaves latest/previous pointing at images that worked, and the next run converges.
-# See .agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md
+# usage: redeploy.sh [--foreground] [<commit>]   (default: HEAD of this checkout; it must be on main, where CI publishes)
+# See .agents/notes/implemented/feature/2026-12-31-host-guard-and-safe-redeploy.md and
+# .agents/notes/implemented/process/2027-01-01-image-built-in-ci.md
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,25 +36,39 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hx-webx"
 LOG="$STATE_DIR/redeploy.log"
 TOKEN_FILE="${HX_WEBX_TOKEN_FILE:-$HOME/.hxwebx/agent-token}"
 REPO="${HX_WEBX_IMAGE_REPO:-hx-webx}"   # must match the default in docker-compose.yml image:
+REMOTE="${HX_WEBX_IMAGE_REMOTE:-ghcr.io/hengxin666/hx-webx}"   # published by .github/workflows/gates.yml (job image)
 mkdir -p "$STATE_DIR"
 
 foreground=0
+want=""
 for a in "$@"; do
   case "$a" in
     --foreground) foreground=1 ;;
-    -h|--help) echo "usage: $0 [--foreground]"; exit 0 ;;
-    *) echo "unknown argument: $a" >&2; exit 2 ;;
+    -h|--help) echo "usage: $0 [--foreground] [<commit>]"; exit 0 ;;
+    -*) echo "unknown argument: $a" >&2; exit 2 ;;
+    *) [ -z "$want" ] || { echo "only one commit, got $want and $a" >&2; exit 2; }; want="$a" ;;
   esac
 done
+
+# The image tag is the full commit sha; a short sha or ref is resolved in this checkout
+dirty=""
+if [ -z "$want" ]; then
+  VERSION="$(git -C "$ROOT" rev-parse --verify HEAD 2>/dev/null)" || { echo "not a git checkout: name the commit to deploy" >&2; exit 2; }
+  git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null || dirty=1
+elif [[ "$want" =~ ^[0-9a-f]{40}$ ]]; then
+  VERSION="$want"
+else
+  VERSION="$(git -C "$ROOT" rev-parse --verify "$want^{commit}" 2>/dev/null)" || { echo "unknown commit: $want" >&2; exit 2; }
+fi
 
 if [ "$foreground" = 0 ] && [ "${HX_WEBX_REDEPLOY_DETACHED:-}" != 1 ]; then
   unit="hx-webx-redeploy-$(date +%Y%m%d-%H%M%S)"
   env_args=(--setenv=HX_WEBX_REDEPLOY_DETACHED=1 --setenv=PATH="$PATH" --setenv=HOME="$HOME")
-  for v in PORT DOCKER_HOST DOCKER_CONTEXT HX_WEBX_CONTAINER_NAME HX_WEBX_HEALTH_TIMEOUT HX_WEBX_ADOPT_TIMEOUT HX_WEBX_TOKEN_FILE HX_WEBX_IMAGE_REPO XDG_STATE_HOME; do
+  for v in PORT DOCKER_HOST DOCKER_CONTEXT HX_WEBX_CONTAINER_NAME HX_WEBX_HEALTH_TIMEOUT HX_WEBX_ADOPT_TIMEOUT HX_WEBX_TOKEN_FILE HX_WEBX_IMAGE_REPO HX_WEBX_IMAGE_REMOTE XDG_STATE_HOME; do
     [ -n "${!v:-}" ] && env_args+=(--setenv="$v=${!v}")
   done
   systemd-run --user --collect --quiet --unit "$unit" --working-directory="$ROOT" \
-    "${env_args[@]}" "$ROOT/scripts/redeploy.sh"
+    "${env_args[@]}" "$ROOT/scripts/redeploy.sh" "$VERSION"
   echo "unit: $unit"
   echo "log:  $LOG"
   echo "follow: journalctl --user -fu $unit   (or tail -f $LOG)"
@@ -79,20 +96,26 @@ on_exit() {
 }
 trap on_exit EXIT
 
-if GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null)"; then
-  git diff --quiet HEAD -- 2>/dev/null || GIT_SHA="$GIT_SHA-dirty"
-else
-  GIT_SHA="${GIT_SHA:-nogit}"
-fi
-export GIT_SHA
-NEW="$REPO:$GIT_SHA"
-say "START pid=$$ repo=$ROOT sha=$GIT_SHA"
+NEW="$REPO:${VERSION:0:7}"
+say "START pid=$$ repo=$ROOT version=$VERSION"
+[ -n "$dirty" ] && say "WARN this checkout has uncommitted changes; they are not in the CI image of $VERSION"
 
-step="build"
-say "== build $NEW =="
-HX_WEBX_IMAGE="$NEW" compose build hx-webx
+# Contract rule 8: the image comes from CI. A commit CI has not published (not on main, or its run not
+# finished) stops here with nothing changed
+step="pull"
+say "== pull $REMOTE:$VERSION =="
+if ! docker pull "$REMOTE:$VERSION"; then
+  say "FAIL $REMOTE:$VERSION is not published; CI publishes each main commit once gates pass (job image). Nothing switched"
+  exit 1
+fi
+rev="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$REMOTE:$VERSION")"
+if [ "$rev" != "$VERSION" ]; then
+  say "FAIL $REMOTE:$VERSION carries revision '${rev:-none}', not $VERSION. Nothing switched"
+  exit 1
+fi
+docker tag "$REMOTE:$VERSION" "$NEW"
 new_id="$(docker image inspect -f '{{.Id}}' "$NEW")"
-say "built $NEW = $new_id"
+say "pulled $NEW = $new_id (revision $rev)"
 
 step="record previous"
 cur_id="$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null)" || cur_id=""

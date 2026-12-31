@@ -20,16 +20,20 @@ echo token >"$BASE/token"
 
 claims() { printf '{"ok":true,"data":{"systemd":{"available":true},"ready":%s,"units":[%s],"orphans":[]}}' "$1" "$2"; }
 
-# Old image "old" runs and is latest; each case rebuilds "new"
+# Old image "old" runs and is latest; CI published "new" as the image of commit $SHA
+SHA=0123456789abcdef0123456789abcdef01234567
+REMOTE=ghcr.io/hengxin666/hx-webx
 reset() {
-  rm -rf "$FAKE"; mkdir -p "$FAKE/images" "$FAKE/ids"
+  rm -rf "$FAKE"; mkdir -p "$FAKE/images" "$FAKE/ids" "$FAKE/registry" "$FAKE/labels"
   touch "$FAKE/ids/old"; echo old >"$FAKE/images/hx-webx:latest"; echo old >"$FAKE/running"
+  echo new >"$FAKE/registry/${REMOTE//\//_}:$SHA"; echo "$SHA" >"$FAKE/labels/new"
   printf '%s\n' hx-app-hako.service hx-app-svc-web.service hxwebx-api-abc.scope >"$FAKE/live"
 }
 run() {
   PATH="$BASE/bin:$PATH" PORT="$PORT" HX_WEBX_TOKEN_FILE="$BASE/token" XDG_STATE_HOME="$BASE/state" \
-    HX_WEBX_HEALTH_TIMEOUT=4 HX_WEBX_ADOPT_TIMEOUT=3 "$ROOT/scripts/redeploy.sh" --foreground >"$BASE/out" 2>&1
+    HX_WEBX_HEALTH_TIMEOUT=4 HX_WEBX_ADOPT_TIMEOUT=3 "$ROOT/scripts/redeploy.sh" --foreground "${1:-$SHA}" >"$BASE/out" 2>&1
 }
+untouched() { [ "$(cat "$FAKE/running")" = old ] && [ "$(latest)" = old ] && [ ! -f "$FAKE/images/hx-webx:previous" ] && ! grep -q 'compose.* up ' "$FAKE/calls"; }
 latest() { cat "$FAKE/images/hx-webx:latest"; }
 ALL='"hx-app-hako.service","hx-app-svc-web.service","hxwebx-api-abc.scope"'
 
@@ -41,6 +45,21 @@ run; rc=$?
 ok "exit 0" "$rc"
 ok "new is running and latest" "$([ "$(cat "$FAKE/running")" = new ] && [ "$(latest)" = new ] && echo 0 || echo 1)"
 ok "old is kept as previous" "$([ "$(cat "$FAKE/images/hx-webx:previous")" = old ] && echo 0 || echo 1)"
+ok "the CI image is pulled by commit and tagged locally, nothing is built" "$(grep -q "docker pull $REMOTE:$SHA" "$FAKE/calls" && [ "$(cat "$FAKE/images/hx-webx:${SHA:0:7}")" = new ] && ! grep -q 'compose.* build' "$FAKE/calls" && echo 0 || echo 1)"
+
+echo "CI has not published the commit"
+reset
+claims true "$ALL" >"$FAKE/api-apps_claims-old.json"
+run fedcba9876543210fedcba9876543210fedcba98; rc=$?
+ok "exit 1 and nothing switched" "$([ "$rc" = 1 ] && untouched && echo 0 || echo 1)"
+ok "log says it is not published" "$(grep -q 'is not published' "$BASE/state/hx-webx/redeploy.log" && echo 0 || echo 1)"
+
+echo "the pulled image carries another revision"
+reset
+claims true "$ALL" >"$FAKE/api-apps_claims-old.json"
+echo 1111111111111111111111111111111111111111 >"$FAKE/labels/new"
+run; rc=$?
+ok "exit 1 and nothing switched" "$([ "$rc" = 1 ] && untouched && echo 0 || echo 1)"
 
 echo "new misses a unit that still runs"
 reset

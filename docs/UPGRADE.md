@@ -6,18 +6,20 @@
 
 ## 产物
 
-- Docker 镜像 `hx-webx:<git sha>` (服务端 + 面板), 由 `scripts/redeploy.sh` 用仓库里的 `Dockerfile` 构建; 本仓没有发版流水线,
-  CI (`.github/workflows/gates.yml`) 只验证同一份源码: 类型检查, 单测, 真 systemd --user 上的接管与迁移测试, 假 docker 上的闸门与回滚测试
-- 契约第 8 条 (产物来自 CI) 尚未满足: 镜像仍在主人机器上构建; 构建失败时什么都不切换, 旧容器原样
+- Docker 镜像 `ghcr.io/hengxin666/hx-webx:<完整 git sha>` (服务端 + 面板), 只由 CI 构建: `.github/workflows/gates.yml` 的 `image` 作业,
+  在类型检查, 单测, 真 systemd --user 测试, 假 docker 闸门测试 (job `gates`) 都过了之后构建; main 上的提交推送, PR 只构建不推。
+  镜像带 `org.opencontainers.image.revision=<sha>`, `/api/info` 的 `build.commit` 也是它; 另有 `:main` 指向最新一个
+- HX-UI 用 workflow 里 `HX_UI_VERSION` 锁定的 Release tgz; 主人机器上不编译任何东西 (契约第 8 条)
 
 ## 安装位置
 
-- 容器 `hx-webx` (compose 项目名固定为 `hx-webx`), 镜像 tag:
-  - `hx-webx:<sha>`: 本次构建
+- 容器 `hx-webx` (compose 项目名固定为 `hx-webx`), 本地镜像 tag:
+  - `hx-webx:<短 sha>`: 本次从 GHCR 拉下来的镜像
   - `hx-webx:latest`: 最后一个通过闸门的镜像, 只在切换成功后才移动; `scripts/guard.sh` 拉回容器时用它
   - `hx-webx:previous`: 切换前那个健康的镜像 (保留 1 份), 回滚目标
-- 换版: `scripts/redeploy.sh` (默认放进临时 user unit `hx-webx-redeploy-<时间>` 后台跑, 面板挂了也跑完; `--foreground` 在当前终端跑)
-  1. 构建 `hx-webx:<sha>`; 失败就停, 什么都不动
+- 换版: `git pull` 后 `scripts/redeploy.sh [<提交>]` (默认当前 HEAD, 须已在 main 上且 CI 跑完; 默认放进临时 user unit `hx-webx-redeploy-<时间>` 后台跑,
+  面板挂了也跑完; `--foreground` 在当前终端跑)
+  1. `docker pull ghcr.io/hengxin666/hx-webx:<sha>`, 核对 revision 标签等于 `<sha>`, 打本地 tag `hx-webx:<短 sha>`; 没发布或不符就停, 什么都不动
   2. 正在跑的健康镜像记成 `:previous`
   3. 记下旧 webx 管的 unit (`GET /api/apps/claims`, 旧版没有就读 `/api/apps` 与 `/api/services`), 写到 `~/.local/state/hx-webx/adoption-pre.json`
   4. `docker compose up -d --force-recreate`, 等 `/healthz` (`HX_WEBX_HEALTH_TIMEOUT`, 默认 120s)
@@ -49,7 +51,8 @@
 - 自动: 新镜像 `HX_WEBX_HEALTH_TIMEOUT` 内答不了 `/healthz`, 或 `HX_WEBX_ADOPT_TIMEOUT` 内没认领切换前仍在跑的全部 unit
   (claims 没 ready, systemd --user 不可达, 或缺了某个 unit), 就切回 `hx-webx:previous`, `:latest` 也指回它, 脚本退出码 1, 日志写明缺了哪些 unit
 - 闸门关闭的情况 (日志有 `adoption gate off`): 没有 token (`~/.hxwebx/agent-token`), 宿主没有 python3, 或切换前旧 webx 本来就不健康; 这时只看 `/healthz`
-- 手动回到上一版: `HX_WEBX_IMAGE=hx-webx:previous docker compose up -d --no-build --force-recreate hx-webx`, 然后 `docker tag hx-webx:previous hx-webx:latest`
+- 手动回到上一版: `HX_WEBX_IMAGE=hx-webx:previous docker compose up -d --no-build --force-recreate hx-webx`, 然后 `docker tag hx-webx:previous hx-webx:latest`;
+  或回到任意一个 CI 发布过的提交: `scripts/redeploy.sh <旧 sha>` (同样过闸门, 失败回滚)
 - 上一版也起不来时退出码 2, `guard.sh` 继续按 `:latest` 重试; 被管程序不受影响
 
 ## 会话

@@ -223,14 +223,14 @@ HX-Webx 要管宿主上的进程, 所以容器必须用宿主网络和宿主 PID
 
 ```bash
 git clone https://github.com/HengXin666/HX-webx.git && cd HX-webx
-docker compose up -d --build     # 首次; 之后升级用 scripts/redeploy.sh
+scripts/redeploy.sh --foreground  # 拉 CI 为当前提交构建的镜像 ghcr.io/hengxin666/hx-webx:<sha> 并切换
 scripts/install-guard.sh         # 宿主守护: 面板停了, 没了, 卡死都会被拉回
 ```
 
 - 打开 <http://localhost:36000>
 - 首次启动会生成管理员口令, 打印在 `docker logs hx-webx` 里, 同时写进数据卷的 `INITIAL-PASSWORD.txt` (读完删掉)
 - 脚本用的 agent token 写到宿主 `~/.hxwebx/agent-token`
-- 前端依赖 HX-UI 的本地副本: 构建前把 `docker-compose.yml` 里 `additional_contexts.hxui` 指向你的 HX-UI 目录
+- 镜像只在 CI 构建 (`.github/workflows/gates.yml` 的 image 作业); 本地 `docker compose build` 只用于开发, 前端依赖 HX-UI 的本地副本, 先把 `docker-compose.yml` 里 `additional_contexts.hxui` 指向你的 HX-UI 目录
 - 打开 `设置 → AI 接入`, 把提示词复制给你的 Agent
 
 不用 Docker 也能直接跑 (Node >= 20), 默认端口 3000:
@@ -243,7 +243,7 @@ npm run setup && npm run build && npm start
 
 ### 升级与守护
 
-- **升级**: `scripts/redeploy.sh`, 不要再用 `docker compose up -d --build`。它先构建 `hx-webx:<提交>`, 再切换并等 `/healthz`; 起不来就回滚到上一个健康镜像, `hx-webx:latest` 只指向过了健康检查的镜像。默认在独立的 `systemd --user` 单元里跑 (从面板里触发也不会被中断), 日志在 `~/.local/state/hx-webx/redeploy.log`; `--foreground` 在当前终端跑
+- **升级**: `git pull` 后跑 `scripts/redeploy.sh [提交]`, 不要用 `docker compose up -d --build`。它拉 CI 为该提交 (默认当前 HEAD, 须已在 main 上且 CI 跑完) 发布的 `ghcr.io/hengxin666/hx-webx:<sha>`, 核对镜像的 revision 标签, 再切换并等 `/healthz`; 没发布就什么都不动; 起不来就回滚到上一个健康镜像, `hx-webx:latest` 只指向过了健康检查的镜像。默认在独立的 `systemd --user` 单元里跑 (从面板里触发也不会被中断), 日志在 `~/.local/state/hx-webx/redeploy.log`; `--foreground` 在当前终端跑
 - **守护**: `scripts/install-guard.sh` 装一个每 30s 跑一次的用户级定时器, 容器不存在, 已停止, 只创建未启动时立即拉回, `/healthz` 连续 3 次失败才重启 (5 分钟内最多一次); 记录在 `~/.local/state/hx-webx/guard.log`。没开 linger 时只在登录期间生效, 脚本会提示
 - **暂停守护**: 要手动停面板维护时先 `touch ~/.local/state/hx-webx/guard.disabled`, 删掉即恢复; 卸载用 `scripts/install-guard.sh --uninstall`
 - **核对**: `/api/info` 的 `build.commit` 是容器里镜像的提交, `cgroupTrapped` 列出没能脱离面板 cgroup, 会随面板一起停的服务

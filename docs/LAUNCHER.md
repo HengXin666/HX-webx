@@ -145,7 +145,7 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 
 完整说明见 `docs/UPGRADE.md`, 决策见 `.agents/notes/implemented/feature/2027-01-01-lossless-webx-upgrade.md`
 
-- **webx 自己**: `scripts/redeploy.sh` 构建新镜像, 记下旧 webx 的 `/api/apps/claims`, 切换后新 webx 必须过 `/healthz` 并认领其中仍在跑的每个 unit,
+- **webx 自己**: `scripts/redeploy.sh` 拉 CI 构建的镜像, 记下旧 webx 的 `/api/apps/claims`, 切换后新 webx 必须过 `/healthz` 并认领其中仍在跑的每个 unit,
   否则回到 `hx-webx:previous`。启动器的 APP 全在 systemd 里, 切换期间零停机
 - **apps.json**: `schemaVersion` 只增不减。新版第一次读到旧文件时先写 `apps.json.bak-v<N>`, 再逐级迁移, tmp + rename 落盘;
   回滚到旧版时它看到更高的版本只读运行不写回; 不认识的键原样写回, 所以降级再升级不丢数据
