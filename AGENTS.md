@@ -14,6 +14,7 @@ Node + Express 服务端 (`server/`) + React/Vite 前端面板 (`web/`), 跑在�
 | `server/src/health.ts` | 在线状态缓存 (每 3s 批量健康检查) |
 | `server/src/routes/api.ts` | `/api` 注册发现与生命周期接口 |
 | `server/src/routes/proxy.ts` | `/proxy/<name>/*` 反向代理 |
+| `server/src/apps/` | 启动器: 声明 `data/apps.json`, 进程归 systemd --user (`hx-app-<id>.service`), 见 `docs/LAUNCHER.md` |
 | `web/src/` | 面板 (卡片 / 注册弹窗 / 日志弹窗) |
 | `docs/AI-INTEGRATION.md` | 给 AI / 脚本的接入手册 |
 | `.agents/notes/` | 决策记录 (见下) |

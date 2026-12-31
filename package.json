@@ -33,7 +33,9 @@
     "test:snapshot": "node server/test/snapshot.test.mjs",
     "test:migrate": "node server/test/migrate.test.mjs",
     "test:sessionheader": "node server/test/sessionheader.test.mjs",
-    "test:cgroup": "node server/test/cgroup.test.mjs"
+    "test:cgroup": "node server/test/cgroup.test.mjs",
+    "test:apps": "node server/test/apps.test.mjs",
+    "test:apps-systemd": "node server/test/apps-systemd.test.mjs"
   },
   "keywords": [
     "service-discovery",

@@ -18,6 +18,7 @@
  *
  * 决策与取舍见 .agents/notes/implemented/feature/2026-10-04-ops-event-log-notify-supervisor.md
  */
+import type { LauncherEventType } from './apps/types.js';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -32,6 +33,7 @@ import { join } from 'node:path';
  * 声明了却没人写的类型等于一张永远空着的表 —— 前端的筛选下拉里会多出永不命中的选项。
  */
 export type OpsEventType =
+  | LauncherEventType
   | 'server.boot'
   | 'service.started'
   | 'service.start_failed'
