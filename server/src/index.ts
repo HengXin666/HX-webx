@@ -40,10 +40,15 @@ import { createDeployRouter } from './routes/deploy.js';
 import { pruneRotatedLogs, retentionDays, rotateLog } from './logRetention.js';
 import { migrateDataDir } from './migrate.js';
 import { mkdirSync } from 'node:fs';
+import { AppRegistry } from './apps/registry.js';
+import { AppControl } from './apps/control.js';
+import { SystemdUserDriver, hostExec } from './apps/units.js';
+import { createAppRouter } from './routes/apps.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = Number(process.env.PORT ?? 3000);
+const APP_TICK_MS = Number(process.env.HX_WEBX_APP_TICK_MS ?? 5000);
 const KILL_ENABLED = (process.env.KILL_ENABLED ?? 'true') !== 'false';
 const OPEN_BROWSER = (process.env.OPEN_BROWSER ?? 'true') !== 'false';
 // 项目根：server/dist(或 src) 上溯两级即仓库根
@@ -186,6 +191,18 @@ app.use(
 
 // ---- 服务组 ----
 app.use('/api', createGroupRouter({ groups, registry, health, groupControl }));
+
+// ---- 启动器: 进程归 systemd --user, 这里只遥控与观察 ----
+const appRegistry = new AppRegistry(DATA_DIR);
+if (appRegistry.loadInfo.migratedFrom !== null) console.log(`[apps] apps.json v${appRegistry.loadInfo.migratedFrom} 已迁移, 备份 ${appRegistry.loadInfo.backup}`);
+if (appRegistry.readOnly) console.warn(`[apps] ${appRegistry.readOnly}`);
+const apps = new AppControl({
+  registry: appRegistry,
+  driver: new SystemdUserDriver(hostExec(control.host)),
+  dataDir: DATA_DIR,
+  onEvent: (e) => events.append({ level: e.level, type: e.type, message: e.message, ...(e.app ? { service: e.app } : {}) }),
+});
+app.use('/api', createAppRouter({ registry: appRegistry, control: apps }));
 
 // ---- 聚合快照 / 通知渠道与通知中心 / 重新部署 ----
 app.use(
@@ -355,6 +372,11 @@ app.listen(PORT, () => {
     console.log('  ******************************************************');
   }
   console.log('──────────────────────────────────────────────');
+  apps
+    .boot()
+    .then((r) => console.log(`  启动器:    接管 ${r.adopted.length}, 自启 ${r.started.length}, 孤儿 ${r.orphans.length}${r.newBoot ? ' (宿主新开机)' : ''}`))
+    .catch((err: Error) => console.error('[apps] 接管失败:', err.message))
+    .finally(() => setInterval(() => void apps.tick().catch(() => undefined), APP_TICK_MS).unref());
   const wd = watchdog.start();
   console.log(`  常驻服务:  ${registry.list().filter((x) => x.pinned).map((x) => x.name).join(', ') || '无'}`);
   console.log(`  崩溃看护:  ${wd.enabled ? '已启用' : '已关闭'} — 巡检 ${WATCHDOG_INTERVAL_MS / 1000}s` +
