@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Launcher data shapes: what an app is (AppSpec), what systemd says about it (UnitStatus), what the panel shows (AppView)
 
 /** Lowercase slug; the transient unit is hx-app-<id>.service */
@@ -111,6 +113,30 @@ export interface AppsSnapshot {
 
 export function transientUnit(id: AppId): string {
   return `hx-app-${id}.service`;
+}
+
+/**
+ * Unit of a panel service (data/registry.json) started since the launcher landed: hx-app-svc-<slug>.service.
+ * A name that is not already a clean slug gets a hash suffix, so two names never share a unit
+ */
+export function serviceUnit(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 50) || 'x';
+  const suffix = slug === name ? '' : `-${createHash('sha256').update(name).digest('hex').slice(0, 6)}`;
+  return `hx-app-svc-${slug}${suffix}.service`;
+}
+
+/** Units the running webx manages; the redeploy gate requires the next webx to claim the same ones */
+export interface Claims {
+  systemd: { available: boolean; reason?: string };
+  /** The launcher finished adopting at boot; before that apps may look stopped */
+  ready: boolean;
+  apps: { id: AppId; units: string[] }[];
+  /** Panel services with a live process: unit is hx-app-svc-*.service, or the hxwebx-*.scope of a run started before it */
+  services: { name: string; unit: string | null; pid: number | null }[];
+  orphans: string[];
+  /** Every unit in apps and services, sorted */
+  units: string[];
+  checkedAt: number;
 }
 
 export type LauncherEventType =

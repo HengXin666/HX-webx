@@ -79,6 +79,9 @@ export function createAppRouter({ registry, control, discovery, hostPath }: AppR
     }
   };
 
+  // Before /apps/:id: "claims" is a valid app id
+  router.get('/apps/claims', (_req, res) => send(res, () => control.claims()));
+
   router.get('/apps/discover', (_req, res) =>
     send(res, () => {
       const specs = registry.list();

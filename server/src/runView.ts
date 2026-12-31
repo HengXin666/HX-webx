@@ -63,10 +63,11 @@ export function buildRunView(
   if (!run) stopBlockedReason = '不是面板启动的，无法从面板停止';
   else if (!ctx.killEnabled) stopBlockedReason = '服务端已禁用停止（KILL_ENABLED=false）';
   else if (state === 'stopped') stopBlockedReason = '已停止';
-  else if (daemonized) stopBlockedReason = '命令自行守护化，没有可终止的 PID';
+  else if (daemonized && !run.unit) stopBlockedReason = '命令自行守护化，没有可终止的 PID';
 
+  // A unit's output is in journald; the card skips it rather than run journalctl on every poll
   const recentLog =
-    opts.withLog !== false && run && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
+    opts.withLog !== false && run && !run.unit && existsSync(run.logFile) ? readLogTail(run.logFile, CARD_LOG_LINES, CARD_LOG_BYTES).content : '';
   const respawn = respawnOfRun(run);
 
   return {
@@ -80,12 +81,13 @@ export function buildRunView(
     command: run?.command ?? svc.startCommand ?? null,
     daemonized,
     canStart: startBlockedReason === undefined,
-    canStop: Boolean(run) && ctx.killEnabled && state !== 'stopped' && !daemonized,
+    canStop: Boolean(run) && ctx.killEnabled && state !== 'stopped' && (!daemonized || Boolean(run?.unit)),
     startBlockedReason,
     stopBlockedReason,
     note,
     recentLog,
     ...(respawn ? { respawn } : {}),
     ...(run?.cgroup ? { cgroup: run.cgroup } : {}),
+    ...(run?.unit ? { unit: run.unit } : {}),
   };
 }

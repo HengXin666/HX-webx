@@ -17,6 +17,7 @@ Node + Express 服务端 (`server/`) + React/Vite 前端面板 (`web/`), 跑在�
 | `server/src/apps/` | 启动器: 声明 `data/apps.json`, 进程归 systemd --user (`hx-app-<id>.service`), 见 `docs/LAUNCHER.md` |
 | `web/src/` | 面板 (卡片 / 注册弹窗 / 日志弹窗) |
 | `docs/AI-INTEGRATION.md` | 给 AI / 脚本的接入手册 |
+| `docs/UPGRADE.md` | 换版: `scripts/redeploy.sh` 的健康与接管闸门, 回滚, 状态版本 |
 | `.agents/notes/` | 决策记录 (见下) |
 
 ## 常用命令

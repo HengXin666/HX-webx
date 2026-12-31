@@ -36,7 +36,10 @@
     "test:cgroup": "node server/test/cgroup.test.mjs",
     "test:apps": "node server/test/apps.test.mjs",
     "test:discover": "node server/test/discover.test.mjs",
-    "test:apps-systemd": "node server/test/apps-systemd.test.mjs"
+    "test:apps-systemd": "node server/test/apps-systemd.test.mjs",
+    "test:upgrade": "node server/test/upgrade.test.mjs",
+    "test:upgrade-systemd": "node server/test/upgrade-systemd.test.mjs",
+    "test:redeploy": "bash scripts/test/test-redeploy.sh"
   },
   "keywords": [
     "service-discovery",

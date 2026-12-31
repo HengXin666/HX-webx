@@ -48,6 +48,8 @@ export function parseAppSpec(raw: unknown, now: number, prev?: AppSpec): Parsed<
   const r = raw as Record<string, unknown>;
   const id = parseAppId(r.id ?? prev?.id);
   if (!id) return { ok: false, error: 'id 只能是小写字母, 数字, 点和横线, 以字母或数字开头' };
+  // hx-app-svc-* belongs to panel services (serviceUnit in types.ts)
+  if (id.startsWith('svc-')) return { ok: false, error: 'id 不能以 svc- 开头, 那是面板服务的 unit 前缀' };
   const kind = KINDS.includes(r.kind as AppKind) ? (r.kind as AppKind) : (prev?.kind ?? 'service');
   const runner = parseRunner(r.runner ?? prev?.runner, kind);
   if (!runner.ok) return runner;

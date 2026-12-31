@@ -54,6 +54,8 @@ export interface ManagedRun {
   respawn?: RespawnState;
   /** Checked after start and on server boot; absent when never checked or the pid is gone */
   cgroup?: CgroupPlacement;
+  /** systemd user unit that owns the process (hx-app-svc-*.service); absent for runs started into an hxwebx-*.scope */
+  unit?: string;
 }
 
 /** trapped: still in the panel's cgroup, so it dies when the panel container stops. See cgroup.ts */
@@ -102,6 +104,8 @@ export interface RunView {
   respawn?: RespawnState;
   /** Where the pid sat at the last check; trapped means it dies with the panel */
   cgroup?: CgroupPlacement;
+  /** systemd unit that owns the process; logs then come from journald */
+  unit?: string;
 }
 
 export interface ServiceRuntime {

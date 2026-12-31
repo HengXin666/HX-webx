@@ -1,7 +1,8 @@
 /**
  * data/apps.json: the launcher's declarations, with a versioned schema. An older file is backed up to
  * apps.json.bak-v<N> before it is migrated; a newer one is read but never written, so a rollback to an
- * older webx cannot destroy what a newer one wrote. Entries that fail to parse are kept verbatim.
+ * older webx cannot destroy what a newer one wrote. Entries that fail to parse are kept verbatim, and keys
+ * this version does not know stay on their entry, so a downgrade followed by an upgrade loses nothing.
  * See .agents/notes/implemented/architecture/2027-01-01-launcher-units-own-processes.md
  */
 import { copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, writeSync } from 'node:fs';
@@ -10,6 +11,11 @@ import { parseAppSpec } from './spec.js';
 import type { AppId, AppSpec } from './types.js';
 
 export const APPS_SCHEMA_VERSION = 1;
+
+/** Keys parseAppSpec reads; anything else on an entry is carried through untouched */
+const SPEC_KEYS: ReadonlySet<string> = new Set([
+  'id', 'title', 'kind', 'runner', 'desktopId', 'icon', 'url', 'health', 'pinned', 'autostart', 'createdAt', 'updatedAt',
+]);
 
 type RawFile = { schemaVersion?: number; apps?: unknown[]; rejected?: unknown[]; [k: string]: unknown };
 
@@ -55,6 +61,8 @@ export class AppRegistry {
   /** Raw entries this version could not parse; written back untouched */
   private rejected: unknown[] = [];
   private extra: Record<string, unknown> = {};
+  /** Per app, the keys of its stored entry that AppSpec does not have */
+  private unknownKeys = new Map<AppId, Record<string, unknown>>();
   private readOnlyReason: string | null = null;
   readonly loadInfo: RegistryLoad;
 
@@ -97,6 +105,8 @@ export class AppRegistry {
         continue;
       }
       const updatedAt = (entry as { updatedAt?: unknown }).updatedAt;
+      const unknown = Object.fromEntries(Object.entries(entry as Record<string, unknown>).filter(([k]) => !SPEC_KEYS.has(k)));
+      if (Object.keys(unknown).length) this.unknownKeys.set(parsed.value.id, unknown);
       this.apps.set(parsed.value.id, { ...parsed.value, updatedAt: Number.isFinite(updatedAt) ? (updatedAt as number) : parsed.value.updatedAt });
     }
     info.rejected = this.rejected.length;
@@ -113,7 +123,7 @@ export class AppRegistry {
     const body = {
       ...this.extra,
       schemaVersion: APPS_SCHEMA_VERSION,
-      apps: [...this.apps.values()].sort((a, b) => a.createdAt - b.createdAt),
+      apps: [...this.apps.values()].sort((a, b) => a.createdAt - b.createdAt).map((a) => ({ ...this.unknownKeys.get(a.id), ...a })),
       ...(this.rejected.length ? { rejected: this.rejected } : {}),
     };
     writeAtomic(this.file, `${JSON.stringify(body, null, 2)}\n`);
@@ -144,10 +154,13 @@ export class AppRegistry {
     const prev = this.apps.get(id);
     if (!prev) return false;
     this.apps.delete(id);
+    const unknown = this.unknownKeys.get(id);
+    this.unknownKeys.delete(id);
     try {
       this.persist();
     } catch (err) {
       this.apps.set(id, prev);
+      if (unknown) this.unknownKeys.set(id, unknown);
       throw err;
     }
     return true;
