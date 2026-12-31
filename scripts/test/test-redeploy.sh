@@ -99,6 +99,20 @@ claims true '"hx-app-hako.service","hxwebx-api-abc.scope"' >"$FAKE/api-apps_clai
 run; rc=$?
 ok "claimed by the new webx: switch kept" "$([ "$rc" = 0 ] && [ "$(latest)" = new ] && echo 0 || echo 1)"
 
+echo "the gate authenticates with the agent token"
+reset
+claims true "$ALL" >"$FAKE/api-apps_claims-old.json"
+claims true '"hx-app-hako.service"' >"$FAKE/api-apps_claims-new.json"
+echo wrong >"$BASE/token.other"
+PATH="$BASE/bin:$PATH" PORT="$PORT" HX_WEBX_TOKEN_FILE="$BASE/token.other" XDG_STATE_HOME="$BASE/state" \
+  HX_WEBX_HEALTH_TIMEOUT=4 HX_WEBX_ADOPT_TIMEOUT=3 "$ROOT/scripts/redeploy.sh" --foreground "$SHA" >"$BASE/out" 2>&1
+ok "a rejected token turns the gate off and the log says so" "$(grep -q 'could not read what the running webx manages' "$BASE/state/hx-webx/redeploy.log" && echo 0 || echo 1)"
+reset
+claims true "$ALL" >"$FAKE/api-apps_claims-old.json"
+claims true '"hx-app-hako.service"' >"$FAKE/api-apps_claims-new.json"
+run; rc=$?
+ok "with the token the gate reads both sides and rolls back the short claim" "$([ "$rc" = 1 ] && grep -q 'does not claim 2/3' "$BASE/state/hx-webx/redeploy.log" && echo 0 || echo 1)"
+
 echo "new never gets healthy"
 reset
 claims true "$ALL" >"$FAKE/api-apps_claims-old.json"

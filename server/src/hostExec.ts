@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { buildNsenterArgs, hostPath, shellWrapper, type HostContext } from './launcher.js';
 import { isProcessAlive } from './processUtils.js';
+import { redactCommand } from './redact.js';
 
 export interface HostRunOptions {
   /** Host path used as cwd */
@@ -56,7 +57,7 @@ export function runHostCommand(ctx: HostContext, opts: HostRunOptions): Promise<
   if (!existsSync(hostPath(ctx, opts.workdir))) {
     return Promise.resolve(done({ ok: false, code: null, timedOut: false, tail: '', error: `项目路径不存在: ${opts.workdir}` }));
   }
-  logLine(opts.logFile, `[hx-webx] ${new Date(startedAt).toISOString()} ${label}: ${opts.command}\n`);
+  logLine(opts.logFile, `[hx-webx] ${new Date(startedAt).toISOString()} ${label}: ${redactCommand(opts.command)}\n`);
 
   const env = opts.env ?? {};
   const [file, args, spawnEnv] =

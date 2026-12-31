@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for the webx HTTP API in test-redeploy.sh: answers as whichever image $FAKE/running names.
-/healthz is 200 unless $FAKE/unhealthy-<image> exists; /api/<path> serves $FAKE/api-<path with / as _>-<image>.json or 404"""
+/healthz is 200 unless $FAKE/unhealthy-<image> exists; /api/<path> is 401 without "Bearer <token in $FAKE/../token>",
+then serves $FAKE/api-<path with / as _>-<image>.json or 404"""
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,6 +21,14 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             code = 503 if not image or os.path.exists(os.path.join(FAKE, f"unhealthy-{image}")) else 200
             self.send_response(code)
+            self.end_headers()
+            return
+        try:
+            token = open(os.path.join(os.path.dirname(FAKE), "token")).read().strip()
+        except OSError:
+            token = None
+        if self.path.startswith("/api/") and (not token or self.headers.get("authorization") != f"Bearer {token}"):
+            self.send_response(401)
             self.end_headers()
             return
         name = "api-" + self.path[len("/api/"):].replace("/", "_") + f"-{image}.json"

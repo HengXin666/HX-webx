@@ -7,6 +7,7 @@ import { ICON_FILE_RE, type DiscoveredApp, type Discovery } from '../apps/discov
 import type { AppRegistry } from '../apps/registry.js';
 import { parseAppSpec } from '../apps/spec.js';
 import { parseAppId, type AppId, type AppSpec } from '../apps/types.js';
+import { RedactedValueError, restoreRedacted } from '../redact.js';
 
 export interface AppRouterDeps {
   registry: AppRegistry;
@@ -43,7 +44,7 @@ function send(res: Response, run: () => Promise<unknown> | unknown): void {
     .then(run)
     .then((data) => res.json({ ok: true, data }))
     .catch((err: Error) => {
-      const status = err instanceof LauncherError ? err.status : 500;
+      const status = err instanceof LauncherError ? err.status : err instanceof RedactedValueError ? 400 : 500;
       res.status(status).json({ ok: false, error: err.message });
     });
 }
@@ -144,7 +145,7 @@ export function createAppRouter({ registry, control, discovery, hostPath }: AppR
     send(res, () => {
       const prev = registry.get(parseAppId(req.body?.id) ?? ('' as AppId));
       if (prev) throw new LauncherError(409, `APP ${prev.id} 已存在, 用 PUT 修改`);
-      const parsed = parseAppSpec(req.body, Date.now());
+      const parsed = parseAppSpec(restoreRedacted(req.body, undefined), Date.now());
       if (!parsed.ok) throw new LauncherError(400, parsed.error);
       return registry.upsert(parsed.value);
     }),
@@ -155,7 +156,7 @@ export function createAppRouter({ registry, control, discovery, hostPath }: AppR
       const id = idOf(req);
       const prev = registry.get(id);
       if (!prev) throw new LauncherError(404, `没有这个 APP: ${id}`);
-      const parsed = parseAppSpec({ ...req.body, id }, Date.now(), prev);
+      const parsed = parseAppSpec(restoreRedacted({ ...req.body, id }, prev), Date.now(), prev);
       if (!parsed.ok) throw new LauncherError(400, parsed.error);
       return registry.upsert(parsed.value);
     }),

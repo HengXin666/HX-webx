@@ -8,6 +8,7 @@ import { HealthMonitor } from '../health.js';
 import { ServiceControl, ServiceError } from '../serviceControl.js';
 import { findProcessOnPort } from '../processUtils.js';
 import { DeployFieldError, parseDeployFields } from '../deployFields.js';
+import { RedactedValueError, redactMessage, restoreRedacted } from '../redact.js';
 import type {
   ApiResponse,
   PortQueryResult,
@@ -32,6 +33,7 @@ function fail(res: Response, status: number, error: string): void {
 /** 业务层抛出的带状态码错误统一转成响应；其余按 500 处理 */
 function failFromError(res: Response, err: unknown): void {
   if (err instanceof ServiceError) return fail(res, err.status, err.message);
+  if (err instanceof RedactedValueError) return fail(res, 400, err.message);
   fail(res, 500, (err as Error).message);
 }
 
@@ -177,10 +179,11 @@ export function createApiRouter(
    * 判据与「编辑」共用 buildServiceEntry —— 这里只负责"取名字、跑判据、落盘、回视图"。
    */
   router.post('/services', (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as RegisterRequest;
-    const name = Registry.normalizeName(String(body.name ?? '').trim());
+    const raw = (req.body ?? {}) as RegisterRequest;
+    const name = Registry.normalizeName(String(raw.name ?? '').trim());
     try {
-      const entry = buildServiceEntry(name, body, registry.get(name));
+      const prev = registry.get(name);
+      const entry = buildServiceEntry(name, restoreRedacted(raw, prev), prev);
       const merged = registry.register(entry);
       // 注册后立刻做一次健康检查，让状态尽快可见
       health.check(merged).catch(() => undefined);
@@ -209,9 +212,8 @@ export function createApiRouter(
     const name = req.params.name as string;
     const prev = registry.get(name);
     if (!prev) return fail(res, 404, `服务不存在: ${name}`);
-    const body = (req.body ?? {}) as UpdateServiceRequest;
     try {
-      const entry = buildServiceEntry(name, body, prev);
+      const entry = buildServiceEntry(name, restoreRedacted((req.body ?? {}) as UpdateServiceRequest, prev), prev);
       const merged = registry.register(entry);
       health.check(merged).catch(() => undefined);
       ok(res, viewOf(merged, health.get(merged.name).online));
@@ -291,7 +293,8 @@ export function createApiRouter(
     const name = req.params.name as string;
     if (!registry.get(name)) return fail(res, 404, `服务不存在: ${name}`);
     const tail = Number(req.query.tail ?? 200);
-    ok(res, await control.logs(name, Number.isFinite(tail) ? tail : 200));
+    const log = await control.logs(name, Number.isFinite(tail) ? tail : 200);
+    ok(res, { ...log, content: redactMessage(log.content) });
   });
 
   /**

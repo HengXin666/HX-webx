@@ -1,6 +1,7 @@
 // GET /api/snapshot with a strong content ETag; see .agents/notes/implemented/feature/2026-12-10-server-platform.md
 import { createHash } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
+import { redactPayload } from '../redact.js';
 import type { ApiResponse, Snapshot } from '../types.js';
 
 export function etagOf(body: string): string {
@@ -16,7 +17,7 @@ export function createSnapshotRouter(build: () => Promise<Snapshot>): Router {
   const router = Router();
   router.get('/snapshot', async (req: Request, res: Response) => {
     try {
-      const body = JSON.stringify({ ok: true, data: await build() } satisfies ApiResponse<Snapshot>);
+      const body = JSON.stringify({ ok: true, data: redactPayload(await build()) } satisfies ApiResponse<Snapshot>);
       const etag = etagOf(body);
       res.setHeader('ETag', etag);
       res.setHeader('Cache-Control', 'no-cache');
