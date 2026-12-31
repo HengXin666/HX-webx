@@ -142,11 +142,12 @@ try {
   const stop = await api('POST', `/services/${name}/stop`, { signal: 'SIGTERM' });
   await sleep(3000);
   t('a stop is not undone by systemd', stop.ok && prop('ActiveState') !== 'active' && !(await answers()), `${prop('ActiveState')}/${prop('SubState')}`);
-  await api('POST', `/services/${name}/start`);
-  const kpid = mainPid();
-  await api('POST', `/services/${name}/kill`, { signal: 'SIGKILL' });
+  const again = await api('POST', `/services/${name}/start`);
+  const kpid = again.data?.pid ?? 0;
+  t('start again after the stop', again.ok && kpid > 0 && mainPid() === kpid, JSON.stringify(again).slice(0, 400));
+  const killed = await api('POST', `/services/${name}/kill`, { signal: 'SIGKILL' });
   await sleep(3500);
-  t('a SIGKILL from the panel is not undone by systemd', !alive(kpid) && prop('ActiveState') !== 'active' && !(await answers()), `${prop('ActiveState')}/${prop('SubState')} MainPID ${mainPid()}`);
+  t('a SIGKILL from the panel is not undone by systemd', killed.ok && kpid > 0 && !alive(kpid) && prop('ActiveState') !== 'active' && !(await answers()), `${prop('ActiveState')}/${prop('SubState')} MainPID ${mainPid()} ${JSON.stringify(killed).slice(0, 300)}`);
 } catch (err) {
   fail++;
   console.log('  FAIL', err.stack);
