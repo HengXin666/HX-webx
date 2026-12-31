@@ -59,6 +59,7 @@ jobs:
           npm run test:apps
           npm run test:discover
           npm run test:upgrade
+          npm run test:state-files
           npm run test:redeploy
 
       # The launcher's decoupling claim needs a real user manager: webx is SIGKILLed and its apps must live on

@@ -156,7 +156,7 @@ Tab 栏独立成一行(不与动作按钮同排): Tab 是「我在看哪一块�
 ## Consequences
 
 - 新增 `data/groups.json` 与 `data/autostart.json`（都在 `HX_WEBX_DATA_DIR` 下, 随数据卷持久化）。
-  两份都带 `version`, 结构变了整份丢弃重建, 不会出现字段半新半旧的幽灵状态。
+  两份都带 `version`; groups.json 的版本不符时按迁移链升级或只读, 不丢弃 (见 `.agents/notes/implemented/architecture/2027-01-01-versioned-state-files.md`)。
 - 新接口: `GET/POST/DELETE /api/groups[/:name]`、`POST /api/groups/:name/start|stop`、
   `GET /api/autostart`、`POST /api/autostart/run`。`GET /api/services` 每项多了派生的 `groups` 字段。
 - 老注册表格式不受影响（组是外挂的一层）; 不配任何组的面板行为与之前完全一致（只是多了个「自启」按钮）。

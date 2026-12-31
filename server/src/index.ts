@@ -195,8 +195,20 @@ app.use('/api', createGroupRouter({ groups, registry, health, groupControl }));
 
 // ---- 启动器: 进程归 systemd --user, 这里只遥控与观察 ----
 const appRegistry = new AppRegistry(DATA_DIR);
-if (appRegistry.loadInfo.migratedFrom !== null) console.log(`[apps] apps.json v${appRegistry.loadInfo.migratedFrom} 已迁移, 备份 ${appRegistry.loadInfo.backup}`);
-if (appRegistry.readOnly) console.warn(`[apps] ${appRegistry.readOnly}`);
+// A state file this version migrated or will not write goes to the event log, so the panel says so
+for (const [file, readOnly, migrated] of [
+  ['apps.json', appRegistry.readOnly, appRegistry.loadInfo.migratedFrom !== null ? { from: appRegistry.loadInfo.migratedFrom, backup: appRegistry.loadInfo.backup } : null],
+  ['groups.json', groups.readOnly, groups.loadInfo.state === 'ok' && groups.loadInfo.migratedFrom !== null ? { from: groups.loadInfo.migratedFrom, backup: groups.loadInfo.backup } : null],
+  ['reminders.json', reminders.readOnly, reminders.loadInfo.state === 'ok' && reminders.loadInfo.migratedFrom !== null ? { from: reminders.loadInfo.migratedFrom, backup: reminders.loadInfo.backup } : null],
+] as const) {
+  if (readOnly) {
+    console.warn(`[state] ${readOnly}`);
+    events.append({ level: 'warn', type: 'state.read_only', message: readOnly, detail: { file } });
+  } else if (migrated) {
+    console.log(`[state] ${file} v${migrated.from} 已迁移, 备份 ${migrated.backup}`);
+    events.append({ level: 'info', type: 'state.migrated', message: `${file} 从 v${migrated.from} 迁移, 原文件留在 ${migrated.backup}`, detail: { file, from: migrated.from } });
+  }
+}
 const unitDriver = new SystemdUserDriver(hostExec(control.host));
 // HX_WEBX_SERVICE_UNITS=0 keeps new service starts in hxwebx-*.scope (the pre-launcher behaviour)
 if ((process.env.HX_WEBX_SERVICE_UNITS ?? '1') !== '0') control.setUnitDriver(unitDriver);

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { loadVersioned, ReadOnlyStoreError, versionKey, writeAtomic, type RawFile, type VersionedLoad } from './versionedJson.js';
 import { join } from 'node:path';
 import type { Notifier, NotifyResult } from './notify.js';
 import { buildNsenterArgs, hostPath, type HostContext } from './launcher.js';
@@ -77,8 +78,10 @@ export type ReminderInput = Partial<Omit<Reminder, 'id' | 'createdAt' | 'updated
   name: string;
 };
 
-/** 存储结构版本：结构变了就 +1（与 registry/groups 同一规矩） */
 export const REMINDERS_VERSION = 1;
+
+/** A file without a version key has the v1 shape: the key was there from the first release */
+const SPEC = { current: REMINDERS_VERSION, migrations: { 0: (raw: RawFile) => raw }, versionOf: versionKey('version') };
 
 /** 间隔下限。1 分钟：再密就该用别的机制了，而不是把通知当闹钟刷 */
 export const MIN_INTERVAL_MINUTES = 1;
@@ -106,8 +109,11 @@ export interface ReminderEngineOptions {
 
 export class ReminderEngine {
   private file: string;
-  private tmpFile: string;
   private items: Reminder[] = [];
+  /** Top-level keys this version does not know, and entries it cannot read; both written back untouched */
+  private extra: RawFile = {};
+  private rejected: unknown[] = [];
+  readonly loadInfo: VersionedLoad;
   private timer: NodeJS.Timeout | null = null;
   /** 正在播放的音频进程（id -> 每次播放的句柄列表），停止提醒时要一并收掉 */
   private players = new Map<string, ReturnType<typeof spawn>[]>();
@@ -117,55 +123,51 @@ export class ReminderEngine {
   constructor(private opts: ReminderEngineOptions) {
     mkdirSync(opts.dataDir, { recursive: true });
     this.file = join(opts.dataDir, 'reminders.json');
-    this.tmpFile = `${this.file}.tmp`;
+    this.loadInfo = loadVersioned(this.file, SPEC, 'version');
     this.load();
   }
 
   /**
-   * 读盘。与 registry/groups 同一规矩：结构变了就丢整份重建，不硬读旧结构。
-   *
-   * 与前两者的差别：提醒是**用户手输的配置**，丢了不可从别处重建
-   * （registry 能从 `run.sh webx` 重生，提醒不能）。所以这里即使版本不符也**不删文件**，
-   * 只是不加载它 —— 留一份 `reminders.json.bak` 让用户有机会抢救。
+   * Reminders are typed by the user and exist nowhere else, so an older file is migrated (with .bak-v<N>) and a
+   * newer or unreadable one is kept read-only: they still fire, but nothing is written until a webx that
+   * understands the file runs again.
+   * See .agents/notes/implemented/architecture/2027-01-01-versioned-state-files.md
    */
   private load(): void {
-    if (!existsSync(this.file)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf-8')) as {
-        version?: number;
-        reminders?: Reminder[];
-      };
-      if (raw.version !== REMINDERS_VERSION) {
-        try {
-          writeFileSync(`${this.file}.bak`, readFileSync(this.file), { mode: 0o600 });
-        } catch {
-          /* 备份失败不阻断启动 */
-        }
-        console.warn(
-          `[reminders] 存储版本 ${String(raw.version)} != ${REMINDERS_VERSION}；` +
-            `原文件已备份为 reminders.json.bak，本次以空列表启动`,
-        );
-        return;
+    const l = this.loadInfo;
+    if (l.state === 'absent' || !l.body) return;
+    const { version: _v, updatedAt: _u, reminders, ...extra } = l.body;
+    this.extra = extra;
+    for (const r of Array.isArray(reminders) ? reminders : []) {
+      if (r && typeof r === 'object' && typeof (r as Reminder).id === 'string') {
+        // deliver is an optional field added later; files without it mean webx
+        this.items.push({ ...(r as Reminder), deliver: (r as Reminder).deliver === 'island' ? 'island' : 'webx' });
+      } else {
+        this.rejected.push(r);
       }
-      // deliver 是加出来的可选字段, 不升版本 (升版本会把用户的提醒整份丢掉)
-      this.items = (Array.isArray(raw.reminders) ? raw.reminders : []).map((r) => ({
-        ...r,
-        deliver: r.deliver === 'island' ? 'island' : 'webx',
-      }));
-    } catch (err) {
-      console.warn('[reminders] 读取失败（按空处理）:', (err as Error).message);
     }
+    if (l.state === 'ok' && l.migratedFrom !== null) this.persist();
   }
 
+  /** Why edits are refused, or null */
+  get readOnly(): string | null {
+    return this.loadInfo.state === 'readOnly' ? this.loadInfo.reason : null;
+  }
+
+  private assertWritable(): void {
+    if (this.readOnly) throw new ReadOnlyStoreError(this.readOnly);
+  }
+
+  /** Firing bookkeeping on a read-only file stays in memory */
   private persist(): void {
+    if (this.readOnly) return;
     try {
       const payload = JSON.stringify(
-        { version: REMINDERS_VERSION, updatedAt: Date.now(), reminders: this.items },
+        { ...this.extra, version: REMINDERS_VERSION, updatedAt: Date.now(), reminders: [...this.items, ...this.rejected] },
         null,
         2,
       );
-      writeFileSync(this.tmpFile, payload, { mode: 0o600 });
-      renameSync(this.tmpFile, this.file);
+      writeAtomic(this.file, payload);
     } catch (err) {
       console.error('[reminders] 落盘失败:', (err as Error).message);
     }
@@ -180,6 +182,7 @@ export class ReminderEngine {
   }
 
   create(input: ReminderInput): Reminder {
+    this.assertWritable();
     const now = Date.now();
     const r: Reminder = {
       id: `rem_${now.toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`,
@@ -211,6 +214,7 @@ export class ReminderEngine {
   }
 
   update(id: string, patch: Partial<ReminderInput>): Reminder | null {
+    this.assertWritable();
     const all = this.items.slice();
     const i = all.findIndex((r) => r.id === id);
     if (i < 0) return null;
@@ -234,6 +238,7 @@ export class ReminderEngine {
   }
 
   remove(id: string): boolean {
+    this.assertWritable();
     const all = this.items.slice();
     const next = all.filter((r) => r.id !== id);
     if (next.length === all.length) return false;

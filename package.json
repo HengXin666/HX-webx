@@ -38,6 +38,7 @@
     "test:discover": "node server/test/discover.test.mjs",
     "test:apps-systemd": "node server/test/apps-systemd.test.mjs",
     "test:upgrade": "node server/test/upgrade.test.mjs",
+    "test:state-files": "node server/test/state-files.test.mjs",
     "test:upgrade-systemd": "node server/test/upgrade-systemd.test.mjs",
     "test:redeploy": "bash scripts/test/test-redeploy.sh"
   },

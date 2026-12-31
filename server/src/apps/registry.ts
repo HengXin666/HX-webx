@@ -5,10 +5,13 @@
  * this version does not know stay on their entry, so a downgrade followed by an upgrade loses nothing.
  * See .agents/notes/implemented/architecture/2027-01-01-launcher-units-own-processes.md
  */
-import { copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadVersioned, writeAtomic, type RawFile, type VersionedSpec } from '../versionedJson.js';
 import { parseAppSpec } from './spec.js';
 import type { AppId, AppSpec } from './types.js';
+
+export { writeAtomic };
 
 export const APPS_SCHEMA_VERSION = 1;
 
@@ -17,36 +20,22 @@ const SPEC_KEYS: ReadonlySet<string> = new Set([
   'id', 'title', 'kind', 'runner', 'desktopId', 'icon', 'url', 'health', 'pinned', 'autostart', 'createdAt', 'updatedAt',
 ]);
 
-type RawFile = { schemaVersion?: number; apps?: unknown[]; rejected?: unknown[]; [k: string]: unknown };
+type AppsFile = { schemaVersion?: number; apps?: unknown[]; rejected?: unknown[]; [k: string]: unknown };
 
-/** MIGRATIONS[n] turns a version n file into version n + 1; pure, so a crash mid-way just reruns it */
-export const MIGRATIONS: Record<number, (raw: RawFile) => RawFile> = {
-  // Version 0 is a bare array of apps, the shape before the schema had a version
-  0: (raw) => ({ schemaVersion: 1, apps: Array.isArray(raw) ? raw : (raw.apps ?? []) }),
+const SPEC: VersionedSpec = {
+  current: APPS_SCHEMA_VERSION,
+  migrations: {
+    // Version 0 is a bare array of apps, the shape before the schema had a version
+    0: (raw) => ({ apps: Array.isArray(raw) ? raw : ((raw as AppsFile).apps ?? []) }),
+  },
+  versionOf: (raw) => {
+    if (Array.isArray(raw)) return 0;
+    if (!raw || typeof raw !== 'object') return null;
+    const v = (raw as RawFile).schemaVersion;
+    if (v === undefined) return 0;
+    return Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null;
+  },
 };
-
-export function migrate(raw: RawFile, target = APPS_SCHEMA_VERSION): { file: RawFile; from: number } {
-  const from = Array.isArray(raw) ? 0 : (raw.schemaVersion ?? 0);
-  let file = raw;
-  for (let v = from; v < target; v++) {
-    const step = MIGRATIONS[v];
-    if (!step) throw new Error(`apps.json 缺少 v${v} → v${v + 1} 的迁移`);
-    file = { ...step(file), schemaVersion: v + 1 };
-  }
-  return { file, from };
-}
-
-export function writeAtomic(file: string, text: string): void {
-  const tmp = `${file}.tmp`;
-  const fd = openSync(tmp, 'w', 0o600);
-  try {
-    writeSync(fd, text);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(tmp, file);
-}
 
 export interface RegistryLoad {
   migratedFrom: number | null;
@@ -74,27 +63,17 @@ export class AppRegistry {
 
   private load(): RegistryLoad {
     const info: RegistryLoad = { migratedFrom: null, backup: null, readOnly: false, rejected: 0 };
-    if (!existsSync(this.file)) return info;
-    let raw: RawFile;
-    try {
-      raw = JSON.parse(readFileSync(this.file, 'utf-8')) as RawFile;
-    } catch (err) {
-      this.readOnlyReason = `apps.json 读不懂 (${(err as Error).message}); 只读运行, 不覆盖它`;
+    const loaded = loadVersioned(this.file, SPEC, 'schemaVersion');
+    if (loaded.state === 'absent') return info;
+    if (loaded.state === 'readOnly') {
+      this.readOnlyReason = loaded.reason;
       info.readOnly = true;
-      return info;
+      if (!loaded.body) return info;
+    } else {
+      info.migratedFrom = loaded.migratedFrom;
+      info.backup = loaded.backup;
     }
-    const version = Array.isArray(raw) ? 0 : (raw.schemaVersion ?? 0);
-    let file = raw;
-    if (version > APPS_SCHEMA_VERSION) {
-      this.readOnlyReason = `apps.json 是 v${version}, 本版只认到 v${APPS_SCHEMA_VERSION}; 只读运行, 不写回`;
-      info.readOnly = true;
-    } else if (version < APPS_SCHEMA_VERSION) {
-      const backup = `${this.file}.bak-v${version}`;
-      if (!existsSync(backup)) copyFileSync(this.file, backup);
-      file = migrate(raw).file;
-      info.migratedFrom = version;
-      info.backup = backup;
-    }
+    const file = loaded.body as AppsFile;
     const { apps, rejected, schemaVersion: _v, ...extra } = file;
     this.extra = extra;
     this.rejected = Array.isArray(rejected) ? [...rejected] : [];

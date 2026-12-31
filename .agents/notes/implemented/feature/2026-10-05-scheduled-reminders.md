@@ -72,8 +72,8 @@ Status: implemented
 
 - 提醒配置落 `data/reminders.json`（0600，带 `version` 字段）。
   与前几个 store 的差别: 提醒是**用户手输的配置，丢了无法从别处重建**
-  （registry 能从 `run.sh webx` 重生, 提醒不能）—— 所以版本不符时**不删原文件**,
-  改为备份成 `reminders.json.bak` 再以空列表启动, 留一条抢救路径。
+  （registry 能从 `run.sh webx` 重生, 提醒不能）—— 所以旧版本迁移前留 `reminders.json.bak-v<N>`,
+  更新的版本或读不懂时只读运行: 照样响, 不落盘 (见 `.agents/notes/implemented/architecture/2027-01-01-versioned-state-files.md`)。
 - 调度 10s 一扫。提醒不需要秒级精度, 而更密的扫描纯属浪费。
 - **「必须人工响应」的通知绕过 notify 的每分钟上限与去重窗口**（`notify.ts` 的 `needsAction`）。
   这是被实测逼出来的, 不是预设的优化: 2026-10-05 容器重建**两次**, 每次看护都同时拉起

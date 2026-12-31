@@ -78,7 +78,10 @@ export type OpsEventType =
   // One redeploy: started, one line per step, finished with the outcome
   | 'deploy.started'
   | 'deploy.step'
-  | 'deploy.finished';
+  | 'deploy.finished'
+  // A state file migrated at boot, or kept read-only because it is newer or unreadable
+  | 'state.migrated'
+  | 'state.read_only';
 
 export type OpsEventLevel = 'info' | 'warn' | 'error';
 
