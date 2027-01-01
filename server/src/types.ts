@@ -20,6 +20,8 @@ export interface RegisteredService extends DeployFields {
   startCommand?: string;
   /** Icon override; empty means auto discovery in favicon.ts */
   icon?: string;
+  /** hx-pxy egress group (出口组) the service goes out through, declared at registration; shown on its card */
+  egressGroup?: string;
   source: 'ai' | 'manual' | 'cli';
   createdAt: number;
   updatedAt: number;
@@ -130,6 +132,8 @@ export interface RegisterRequest extends DeployFieldsInput {
   workdir?: string;
   startCommand?: string;
   icon?: string;
+  /** hx-pxy 出口组名; omitted keeps the stored value, null or empty clears it */
+  egressGroup?: string | null;
   source?: 'ai' | 'manual' | 'cli';
   ttlMs?: number;
   /** Omitted keeps the stored value */

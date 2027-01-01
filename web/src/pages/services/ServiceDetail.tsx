@@ -43,6 +43,7 @@ export function ServiceDetail({ name, tab }: { name: string; tab: ServiceTab }) 
             <StatusBadge view={runStateView(svc)} live={svc.run.state === 'running'} />
             {rs && <StatusBadge view={rs} />}
             <Badge variant="secondary">{SOURCE_LABEL[svc.source]}</Badge>
+            {svc.egressGroup && <Badge variant="outline">出口 {svc.egressGroup}</Badge>}
           </div>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">{svc.description || '没有描述'}</p>
         </div>

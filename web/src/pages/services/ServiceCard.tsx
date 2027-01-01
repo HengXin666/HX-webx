@@ -37,6 +37,11 @@ export function ServiceCard({ svc }: { svc: ServiceView }) {
           </Hint>
         )}
         {svc.ttlMs > 0 && <Badge variant="secondary">TTL</Badge>}
+        {svc.egressGroup && (
+          <Hint text={`出网走 hx-pxy 出口组「${svc.egressGroup}」 (注册时声明)`}>
+            <Badge variant="outline" className="max-w-40 truncate">出口 {svc.egressGroup}</Badge>
+          </Hint>
+        )}
         {groups.slice(0, 2).map((g) => (
           <Link key={g} to={groupHref(g)}>
             <Badge variant="outline" className="hover:bg-accent">{g}</Badge>

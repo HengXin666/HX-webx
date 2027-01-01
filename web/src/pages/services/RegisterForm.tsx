@@ -24,6 +24,7 @@ interface FormValues {
   workdir: string;
   startCommand: string;
   icon: string;
+  egressGroup: string;
   ttlMs: string;
   preStart: string;
   env: KvRow[];
@@ -42,6 +43,7 @@ const EMPTY: FormValues = {
   workdir: '',
   startCommand: '',
   icon: '',
+  egressGroup: '',
   ttlMs: '',
   preStart: '',
   env: [],
@@ -63,6 +65,7 @@ function fromService(s: ServiceView): FormValues {
     workdir: s.workdir ?? '',
     startCommand: s.startCommand ?? '',
     icon: s.icon ?? '',
+    egressGroup: s.egressGroup ?? '',
     ttlMs: s.ttlMs > 0 ? String(s.ttlMs) : '',
     preStart: s.preStart ?? '',
     env: toRows(s.env),
@@ -87,6 +90,7 @@ function toRequest(v: FormValues, editing: boolean): RegisterRequest {
     workdir: opt(v.workdir),
     startCommand: opt(v.startCommand),
     icon: opt(v.icon),
+    egressGroup: v.egressGroup.trim() || cleared,
     source: 'manual',
     ttlMs: v.ttlMs.trim() ? Number(v.ttlMs) : 0,
     preStart: v.preStart.trim() || cleared,
@@ -208,6 +212,9 @@ export function RegisterForm({ editing, onDone }: { editing?: ServiceView; onDon
       </Field>
       <Field label="图标地址" description="留空自动发现 (PWA manifest, 再找 favicon); 只在想覆盖时填">
         <Input {...text('icon')} placeholder="https://… 或相对本服务的路径" />
+      </Field>
+      <Field label="出口组" description="它出网走的 hx-pxy 出口组 (经中转页的代理服务接入); 填了卡片上显示">
+        <Input {...text('egressGroup')} placeholder="美国落地" />
       </Field>
       <Field label="TTL 毫秒" description="0 或留空 = 长期有效; 例如 3600000 = 1 小时后自动下线">
         <Input value={form.ttlMs} onChange={(e) => set('ttlMs')(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="0" />
