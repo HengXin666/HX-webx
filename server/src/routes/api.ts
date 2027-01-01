@@ -120,6 +120,10 @@ function buildServiceEntry(
     // 用户 2026-09-14: 卡片上要显示服务自己的图标。
     //   这里存的是【可选覆盖值】, 不填时由 favicon.ts 自动发现。
     icon: body.icon?.trim() || undefined,
+    // 机主 2027-01-01 (hx-pxy#245): "难道它不会在 HX-WebX 上显示属于哪个服务吗? ... 我就想可视化地知道啊"
+    //   服务自己声明走哪个 hx-pxy 出口组, 卡片显示; 只是声明, 不核对, 见
+    //   .agents/notes/implemented/feature/2027-01-01-service-egress-group.md
+    egressGroup: body.egressGroup === undefined ? prev?.egressGroup : body.egressGroup?.trim().slice(0, 64) || undefined,
     pinned: typeof body.pinned === 'boolean' ? body.pinned : prev?.pinned,
     source,
     ttlMs,

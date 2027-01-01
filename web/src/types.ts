@@ -14,6 +14,8 @@ export interface RegisteredService extends DeployFields {
   workdir?: string;
   startCommand?: string;
   icon?: string;
+  // hx-pxy 出口组 the service declared it goes out through
+  egressGroup?: string;
   source: Source;
   createdAt: number;
   updatedAt: number;
@@ -94,6 +96,7 @@ export interface RegisterRequest {
   workdir?: string;
   startCommand?: string;
   icon?: string;
+  egressGroup?: string | null;
   source?: Source;
   ttlMs?: number;
   pinned?: boolean;

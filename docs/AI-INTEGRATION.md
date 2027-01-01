@@ -121,11 +121,14 @@ POST /api/services
   "workdir": "/home/hx/code/my-blog",
   "startCommand": "npm run dev -- --port 8080",
   "source": "ai",
-  "ttlMs": 0
+  "ttlMs": 0,
+  "egressGroup": "美国落地"
 }
 ```
 
 - 仅 `name`、`port` 必填；其余可选。
+- `egressGroup`：服务出网走的 **hx-pxy 出口组**名（它经中转页的代理服务接入，如 `http_proxy=http://127.0.0.1:20101`）。
+  填了卡片和详情页显示「出口 <组名>」；这只是声明，面板不核对。缺省沿用已存的值，`null` 或空串清除。
 - `workdir` 必须是**宿主绝对路径**（不是容器内路径）；填了 `workdir` + `startCommand`
   之后，面板卡片上才会出现可用的「启动」按钮（见 §2.6）。
 - **同名重复注册 = 更新**（覆盖配置，`createdAt` 保留）
@@ -148,8 +151,8 @@ PUT /api/services/:name
 }
 ```
 
-- **语义是整项替换**：没给的字段回默认（`source` 与 `critical` 例外，缺省沿用原值 ——
-  前者是"谁注册的"这个历史事实，后者是基建保护，都不该因为一次编辑而丢失）。
+- **语义是整项替换**：没给的字段回默认（`source`、`critical` 与 `egressGroup` 例外，缺省沿用原值 ——
+  前者是"谁注册的"这个历史事实，`critical` 是基建保护，`egressGroup` 常由人在面板上补填，都不该因为一次编辑或 AI 重复注册而丢失）。
 - 服务不存在 → `404`（**不会**像 POST 那样静默新建一项）。
 - 校验/归一规则与 POST 共用同一段代码（端口范围、healthPath 派生、`~` 展开等），
   所以"注册能过、编辑被拒"这类不一致不会出现。
