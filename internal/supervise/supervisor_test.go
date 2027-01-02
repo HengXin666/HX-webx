@@ -378,3 +378,36 @@ func TestGroupWaitsForEachMemberToBeReady(t *testing.T) {
 		t.Fatalf("probe order = %v", order)
 	}
 }
+
+// On real systemd a unit under Restart= that crashes never shows failed; it waits in auto-restart. Start must say it crashed
+func TestStartReportsCrashWhileSystemdRestarts(t *testing.T) {
+	r := newRig(t)
+	e := entry("crashy", false)
+	e.ReadyTimeout = 5 * time.Second
+	probes := 0
+	e.Ready = func(context.Context) bool {
+		probes++
+		r.drv.CrashPending(e.Unit)
+		return false
+	}
+	s := r.daemon(e)
+	if _, err := s.Start(r.ctx, "crashy"); err == nil || !strings.Contains(err.Error(), "crashed during start") {
+		t.Fatalf("Start err = %v, want crashed during start", err)
+	}
+	if probes != 1 {
+		t.Fatalf("probes = %d, want the wait to end at the first read after the crash", probes)
+	}
+	if types := r.store.types(); !slices.Contains(types, "service.start_failed") || slices.Contains(types, "service.started") {
+		t.Fatalf("events = %v", types)
+	}
+}
+
+func TestStartOfRunningUnitIgnoresEarlierRestarts(t *testing.T) {
+	r := newRig(t)
+	s := r.daemon(entry("api", false))
+	r.start(s, "api")
+	r.drv.Crash("hx-svc-api.service", true)
+	if res := r.start(s, "api"); !res.Already || !res.Ready {
+		t.Fatalf("second start = %+v", res)
+	}
+}

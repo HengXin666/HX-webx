@@ -179,8 +179,16 @@ func (s *Supervisor) Start(ctx context.Context, key string) (Result, error) {
 		s.emit(ctx, t, notify.Error, "start_failed", fmt.Sprintf("%s 启动失败: %v", key, err), map[string]any{"unit": unit})
 		return Result{Unit: unit}, err
 	}
-	r, err := s.waitReady(ctx, t, unit)
+	// A fresh transient unit starts from zero exits; any other unit is measured from where it stands now
+	base := -1
+	if !already && t.Transient != nil {
+		base = 0
+	}
+	r, err := s.waitReady(ctx, t, unit, base)
 	r.Already = already
+	if err != nil {
+		s.emit(ctx, t, notify.Error, "start_failed", fmt.Sprintf("%s 启动失败: %v", key, err), map[string]any{"unit": unit})
+	}
 	if err == nil && !already {
 		s.emit(ctx, t, notify.Info, "started", fmt.Sprintf("%s 已启动 (PID %d, 就绪 %t)", key, r.MainPID, r.Ready), map[string]any{"unit": unit, "pid": r.MainPID, "ready": r.Ready})
 	}
@@ -189,7 +197,9 @@ func (s *Supervisor) Start(ctx context.Context, key string) (Result, error) {
 
 const readyPoll = 200 * time.Millisecond
 
-func (s *Supervisor) waitReady(ctx context.Context, t *tracked, unit string) (Result, error) {
+// waitReady polls until the unit is up and ready. base is the unit's exit count before the start, or -1 to take it from the first read.
+// Under Restart= a crashing unit never shows failed, it sits in auto-restart, so an exit past base is what ends the wait with an error
+func (s *Supervisor) waitReady(ctx context.Context, t *tracked, unit string, base int) (Result, error) {
 	r := Result{Unit: unit}
 	deadline := time.Now().Add(max(t.ReadyTimeout, time.Second))
 	for {
@@ -199,8 +209,14 @@ func (s *Supervisor) waitReady(ctx context.Context, t *tracked, unit string) (Re
 		}
 		st := sts[0]
 		r.MainPID = st.MainPID
+		if base < 0 {
+			base = st.Exits()
+		}
 		if st.Active == units.Failed {
 			return r, fmt.Errorf("%s failed right after start (%s, status %d)", unit, st.Result, st.ExecMainStatus)
+		}
+		if st.Exits() > base {
+			return r, fmt.Errorf("%s crashed during start (%s, status %d); systemd restarts it until the breaker opens", unit, st.Result, st.ExecMainStatus)
 		}
 		if st.Active == units.Active && (t.Ready == nil || t.Ready(ctx)) {
 			r.Ready = true
@@ -271,7 +287,11 @@ func (s *Supervisor) Restart(ctx context.Context, key string) (Result, error) {
 		return Result{Unit: unit}, err
 	}
 	s.emit(ctx, t, notify.Info, "restarted", fmt.Sprintf("%s 已由用户重启", key), map[string]any{"unit": unit})
-	return s.waitReady(ctx, t, unit)
+	base := -1
+	if t.Transient != nil {
+		base = 0
+	}
+	return s.waitReady(ctx, t, unit, base)
 }
 
 // Status is one entry as the owner sees it

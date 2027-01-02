@@ -70,6 +70,17 @@ func (f *Fake) Crash(unit string, restart bool) {
 	u.st.Active, u.st.Sub, u.st.MainPID = units.Failed, "failed", 0
 }
 
+// CrashPending ends the main process with a failure and leaves the unit waiting out RestartSec, as real systemd shows it
+// between a crash and the restart: activating, auto-restart, no main PID, NRestarts not yet counted
+func (f *Fake) CrashPending(unit string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u := f.units[unit]; u != nil {
+		u.st.ExecMainStatus, u.st.Result = 1, "exit-code"
+		u.st.Active, u.st.Sub, u.st.MainPID = units.Activating, "auto-restart", 0
+	}
+}
+
 // Transient returns the spec a transient unit was created from
 func (f *Fake) Transient(unit string) *units.Transient {
 	f.mu.Lock()

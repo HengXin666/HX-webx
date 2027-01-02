@@ -16,7 +16,7 @@ Go 守护进程要把这套做成一个驱动, 两个看护者, 并把 "谁重�
    ResetFailed, Journal); 实现 `units.Systemd` 每次一个短命令 (`systemctl --user`, `systemd-run --user`, `journalctl --user`),
    状态只解析 `systemctl show --timestamp=unix -p ...` 的 key=value。测试用 `unitstest.Fake`。不用 D-Bus 库。
 2. **命名与 slice**: 服务 `hx-svc-<name>.service` 在 `hx-webx-svc.slice`, 应用 `hx-app-<id>.service` (或 runner=unit 的已安装 unit) 在 `hx-webx-app.slice`;
-   按 systemd 的横线层级两者都在 `hx-webx.slice` 下, 守护进程自己的 unit 以后也放这里。接管时服务也认旧名 `hx-app-svc-<name>.service`,
+   按 systemd 的横线层级两者都在 `hx-webx.slice` 下 (它自己又在 `hx.slice` 下, cgroup 是 `hx.slice/hx-webx.slice/hx-webx-svc.slice/...`), 守护进程自己的 unit 以后也放这里。接管时服务也认旧名 `hx-app-svc-<name>.service`,
    应用名与 Node 启动器相同, 所以切换时正在跑的进程按名字直接接管; 旧名的服务在下一次用户重启时换到新名。
 3. **transient unit, 不写 unit 文件**。每次启动 `systemd-run --user --unit=... --slice=...`:
    - 守护进程死了, 停了, 升级了, unit 照旧跑: 它属于用户的 systemd, 不是守护进程的孩子, 输出进 journald
@@ -36,6 +36,7 @@ Go 守护进程要把这套做成一个驱动, 两个看护者, 并把 "谁重�
    - 60s 内 3 次崩溃开闸。非常驻: 停掉 unit 让 systemd 不再重启, 冷却 30s 后守护进程重建它; 中间没有稳定运行又开闸一次, 就停用 (`<kind>.auto_disabled`, error 级, 是告警), 等用户手动启动
    - 常驻: 不停 unit, 由 systemd 按自己的退避继续拉, 守护进程记 30s, 1m, 2m, 5m 的冷却, 期间不再逐条记崩溃; systemd 放弃了 (已安装 unit 自己的上限) 就在冷却后启动它; 永不停用
    - 稳定运行 60s 清零连续开闸数
+   - 用户启动时等就绪: 在 `Restart=` 下崩溃的 unit 不会显示 `failed`, 而是停在 `activating/auto-restart`; 所以启动后的崩溃 (`Exits()` 超过启动前的基线) 就让启动报错并写 `start_failed`, unit 留给 systemd 和熔断处理
    - 用户停止或杀死的 (`Intent=stopped`) 从不被拉起, 崩溃也不计
 7. **接管只读**: 守护进程启动时 `Adopt` 对每个条目 show 一次, 活着的 unit 记下 PID 和崩溃基线, 从不 start, stop, restart;
    意图和熔断状态存在库里 (`unit_state` 表, schema v2), 所以重启守护进程不会忘掉 "用户停了它" 或冷却到期时间。
@@ -52,6 +53,16 @@ Go 守护进程要把这套做成一个驱动, 两个看护者, 并把 "谁重�
 - 依赖用户的 systemd manager (无图形登录要 linger); 不可用时 `/health/ready` 的 `units` 写明原因, 守护进程只提供库
 - 桌面应用的图形环境来自用户 manager 的环境 (Plasma 会 import), 守护进程不转发 `DISPLAY` / `WAYLAND_DISPLAY`
 - OOM: 非特权的用户 unit 只能调高 `OOMScoreAdjust`。PR 4 给守护进程的 unit 保持 manager 的默认值, 其余由 slice 的 `MemoryHigh/MemoryMax` 在进程间先分出胜负, 轮不到内核 OOM 挑守护进程
+
+## Verified on real systemd
+
+2027-01-02 在测试虚拟机 hx-agent-test-1 (Arch, systemd 262, 用户会话) 上用真 `hx-webxd` 跑过, 全部通过:
+两个服务和一个应用各在 `hx-svc-*` / `hx-app-*`, slice 正确; `kill -9` 守护进程与换二进制升级后 MainPID, NRestarts 不变, HTTP 照常;
+守护进程不在时 systemd 自己拉起被杀的应用, 回来后只接管; 崩溃循环的服务 60s 内 3 次开闸, 冷却 30s, 第二次开闸停用, 其余 unit PID 不变;
+用户停止的服务重启守护进程后不被拉起; 组按序启动 (等端口), 反序停止。
+`RestartSteps` / `RestartMaxDelaySec` 作为 transient 属性被接受; `preStart` 和 `startCommand` 里的 `%` 与 shell 变量原样到 bash;
+新写的 slice 文件首次使用时直接加载 (`NeedDaemonReload=no`), 没有 `daemon-reload`。
+只有一处和假驱动不同: 启动一个崩溃循环的服务原来返回成功 (`ready:false`, PID 0), 已改为报 "crashed during start" (Decision 6 最后一条)。
 
 ## Alternatives considered
 
