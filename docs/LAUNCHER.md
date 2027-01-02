@@ -114,6 +114,8 @@ webx 回来后按 unit 名重新接管, 不重启它们。决策与放弃的方�
 
 ## 发现
 
+Go 守护进程的扫描, 整理报告与更新见 `docs/HXAPP.md`
+
 决策见 `.agents/notes/implemented/feature/2027-01-01-launcher-desktop-discovery.md`
 
 - 用户菜单项 `~/.local/share/applications/*.desktop`: AppImage, `~/Apps` 下的程序, 或 hx 开头的
