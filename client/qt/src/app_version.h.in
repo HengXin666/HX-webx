@@ -1,0 +1,3 @@
+// Generated from project(VERSION) in client/qt/CMakeLists.txt
+#pragma once
+#define HXWEBX_VERSION "@PROJECT_VERSION@"

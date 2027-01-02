@@ -1,0 +1,117 @@
+# Desktop client (client/qt): unit tests on PRs that touch it; on a client-v<version> tag (version = project(VERSION)
+# in client/qt/CMakeLists.txt) also the x86_64 AppImage and a GitHub Release. The release is never marked latest: the
+# client's updater lists releases and picks the newest client-v* itself.
+# See .agents/notes/implemented/feature/2027-01-02-qt-tray-client.md
+name: client
+
+on:
+  pull_request:
+    paths: ["client/qt/**", ".github/workflows/client.yml"]
+  push:
+    tags: ["client-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Client version without prefix, must equal client/qt/CMakeLists.txt (e.g. 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build libgl1-mesa-dev libxkbcommon-dev
+      # Qt 6.8 LTS: the floor of HX-UI-Qt and of HTTP over a Unix socket in QNetworkAccessManager
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+      - name: Build and unit tests (offscreen)
+        run: |
+          cmake -S client/qt -B build/qt -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/qt
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build/qt --output-on-failure
+      - name: Screenshots from the fixtures (dark, light, daemon down)
+        run: |
+          fx=client/qt/tests/fixtures
+          for t in dark light; do
+            QT_QPA_PLATFORM=offscreen build/qt/hx-webx-client --theme "$t" --fixture "$fx/manager" --screenshot "shots/$t-services.png"
+            QT_QPA_PLATFORM=offscreen build/qt/hx-webx-client --theme "$t" --fixture "$fx/manager" --page apps --screenshot "shots/$t-apps.png"
+          done
+          QT_QPA_PLATFORM=offscreen build/qt/hx-webx-client --theme dark --fixture-down --screenshot shots/dark-down.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-screenshots
+          path: shots/
+
+  appimage:
+    if: startsWith(github.ref, 'refs/tags/client-v') || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from the tag or the input
+        run: |
+          if [ -z "${VERSION}" ]; then VERSION="${GITHUB_REF_NAME#client-v}"; fi
+          case "${VERSION}" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::bad client version '${VERSION}'"; exit 1 ;;
+          esac
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+      - name: System packages (build tools, xcb and wayland libs the Qt plugins link against)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build file patchelf \
+            libgl1-mesa-dev libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+      - name: Build AppImage
+        env:
+          HXWEBX_EXPECT_VERSION: ${{ env.VERSION }}
+          HXWEBX_APPIMAGE_TOOLS: ${{ runner.temp }}/appimage-tools
+        run: client/qt/packaging/build-appimage.sh
+      - name: Smoke test (the AppImage starts and reports its version)
+        run: |
+          out="$(APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen "dist/HX-Webx-${VERSION}-x86_64.AppImage" --version)"
+          echo "${out}"
+          case "${out}" in *"${VERSION}"*) ;; *) echo "::error::--version did not print ${VERSION}"; exit 1 ;; esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HX-Webx-${{ env.VERSION }}-appimage
+          path: |
+            dist/HX-Webx-*.AppImage
+            dist/SHA256SUMS
+      - name: Publish release client-v${{ env.VERSION }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: client-v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: HX-Webx ${{ env.VERSION }} (desktop client)
+          make_latest: "false"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/HX-Webx-${{ env.VERSION }}-x86_64.AppImage
+            dist/SHA256SUMS

@@ -1,0 +1,250 @@
+{
+ "ok": true,
+ "data": {
+  "version": 1,
+  "server": {
+   "name": "HX-Webx Registry",
+   "version": "0.5.0",
+   "pid": 1201,
+   "startedAt": 1767338400000,
+   "bootedAt": 1767338400000,
+   "execMode": "systemd-unit",
+   "execDetail": "每个服务和应用一个 systemd --user transient unit",
+   "killEnabled": true,
+   "launchEnabled": true,
+   "serviceCount": 6,
+   "groupCount": 2
+  },
+  "services": [
+   {
+    "name": "gh-registrar",
+    "host": "127.0.0.1",
+    "port": 28210,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "GitHub App 注册与回调",
+    "pinned": true,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": true,
+    "failCount": 0,
+    "groups": [
+     "dev-stack"
+    ],
+    "run": {
+     "managed": true,
+     "state": "running",
+     "pid": 4242,
+     "startedAt": 1767342000000,
+     "logFile": "journald:hx-svc-gh-registrar.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": false,
+     "canStop": true,
+     "unit": "hx-svc-gh-registrar.service",
+     "memoryBytes": 48000000
+    }
+   },
+   {
+    "name": "hx-email",
+    "host": "::1",
+    "port": 28230,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "邮件聚合前端 (Vite)",
+    "pinned": false,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": true,
+    "failCount": 0,
+    "groups": [
+     "dev-stack"
+    ],
+    "run": {
+     "managed": true,
+     "state": "running",
+     "pid": 4242,
+     "startedAt": 1767342000000,
+     "logFile": "journald:hx-svc-hx-email.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": false,
+     "canStop": true,
+     "unit": "hx-svc-hx-email.service",
+     "memoryBytes": 48000000
+    }
+   },
+   {
+    "name": "hx-browser",
+    "host": "127.0.0.1",
+    "port": 9222,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "无头浏览器池",
+    "pinned": true,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": false,
+    "failCount": 3,
+    "groups": [],
+    "run": {
+     "managed": true,
+     "state": "failed",
+     "pid": null,
+     "startedAt": null,
+     "logFile": "journald:hx-svc-hx-browser.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": true,
+     "canStop": false,
+     "unit": "hx-svc-hx-browser.service",
+     "note": "unit 失败 (failed, 退出码 1)"
+    }
+   },
+   {
+    "name": "jungle-web",
+    "host": "127.0.0.1",
+    "port": 28218,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "丛林地图编辑器",
+    "pinned": false,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": false,
+    "failCount": 3,
+    "groups": [
+     "dev-stack"
+    ],
+    "run": {
+     "managed": true,
+     "state": "stopped",
+     "pid": null,
+     "startedAt": null,
+     "logFile": "journald:hx-svc-jungle-web.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": true,
+     "canStop": false,
+     "unit": "hx-svc-jungle-web.service"
+    }
+   },
+   {
+    "name": "botark-api",
+    "host": "127.0.0.1",
+    "port": 18080,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "BotArk 推理网关",
+    "pinned": false,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": false,
+    "failCount": 3,
+    "groups": [],
+    "run": {
+     "managed": true,
+     "state": "running",
+     "pid": 4242,
+     "startedAt": 1767342000000,
+     "logFile": "journald:hx-svc-botark-api.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": false,
+     "canStop": true,
+     "unit": "hx-svc-botark-api.service",
+     "memoryBytes": 48000000
+    }
+   },
+   {
+    "name": "grafana",
+    "host": "127.0.0.1",
+    "port": 3000,
+    "protocol": "http",
+    "healthPath": "/",
+    "description": "外部启动的监控面板",
+    "pinned": false,
+    "source": "agent",
+    "ttlMs": 0,
+    "createdAt": 1767259200000,
+    "updatedAt": 1767342000000,
+    "online": true,
+    "failCount": 0,
+    "groups": [],
+    "run": {
+     "managed": false,
+     "state": "unmanaged",
+     "pid": null,
+     "startedAt": null,
+     "logFile": "journald:hx-svc-grafana.service",
+     "mode": "systemd-unit",
+     "command": "[REDACTED]",
+     "daemonized": false,
+     "canStart": false,
+     "canStop": false,
+     "unit": "hx-svc-grafana.service",
+     "startBlockedReason": "没有启动命令"
+    }
+   }
+  ],
+  "groups": [
+   {
+    "name": "dev-stack",
+    "title": "开发栈",
+    "order": 0,
+    "members": [
+     "gh-registrar",
+     "hx-email",
+     "jungle-web"
+    ],
+    "total": 3,
+    "onlineCount": 2,
+    "runningCount": 2,
+    "healthy": false,
+    "empty": false
+   },
+   {
+    "name": "ai",
+    "order": 1,
+    "members": [
+     "botark-api",
+     "hx-browser"
+    ],
+    "total": 2,
+    "onlineCount": 0,
+    "runningCount": 1,
+    "healthy": false,
+    "empty": false
+   }
+  ],
+  "attention": {
+   "failed": 1,
+   "degraded": 0,
+   "offline": 0,
+   "circuitOpen": 0,
+   "autoDisabled": 0,
+   "total": 1
+  },
+  "watchdog": {},
+  "notifications": {
+   "unread": 2,
+   "lastReadAt": 1767345000000,
+   "quietNow": false
+  }
+ }
+}

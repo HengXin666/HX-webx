@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=HX-Webx
+GenericName=本机服务面板
+Comment=hx-webx 桌面客户端: 托盘状态, 服务与应用起停, 服务组, 事件
+Exec=hx-webx-client
+Icon=hx-webx
+Terminal=false
+Categories=Development;Qt;
+Keywords=service;registry;systemd;hx-webx;
+StartupWMClass=hx-webx-client
+StartupNotify=true

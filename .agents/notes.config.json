@@ -32,7 +32,8 @@
       "**/testdata/**",
       "**/__snapshots__/**",
       ".agents/**",
-      "**/.agents/**"
+      "**/.agents/**",
+      "**/tests/fixtures/**"
     ],
     "label": "note-exempt"
   },
@@ -43,7 +44,8 @@
       "server/src",
       "web/src",
       "cmd",
-      "internal"
+      "internal",
+      "client"
     ],
     "exclude": [
       ".agents/**",
