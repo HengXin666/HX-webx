@@ -13,7 +13,7 @@ const QColor kDown(0x9c, 0xa3, 0xaf);
 
 QIcon appIcon() {
     QIcon icon;
-    for (int s : {16, 32, 48, 64, 128, 256}) icon.addFile(QStringLiteral(":/icons/hx-webx-%1.png").arg(s), QSize(s, s));
+    for (int s : {16, 22, 24, 32, 48, 64, 128, 256}) icon.addFile(QStringLiteral(":/icons/hx-webx-%1.png").arg(s), QSize(s, s));
     return icon;
 }
 
