@@ -266,6 +266,15 @@ func (s *Supervisor) end(ctx context.Context, key string, kill bool) error {
 
 // Restart recreates a transient unit from the current declaration, or restarts an installed one
 func (s *Supervisor) Restart(ctx context.Context, key string) (Result, error) {
+	return s.restart(ctx, key, false)
+}
+
+// Relaunch is Restart for a build that already ran: the new unit skips PreExec on this start
+func (s *Supervisor) Relaunch(ctx context.Context, key string) (Result, error) {
+	return s.restart(ctx, key, true)
+}
+
+func (s *Supervisor) restart(ctx context.Context, key string, skipPre bool) (Result, error) {
 	t, err := s.get(key)
 	if err != nil {
 		return Result{}, err
@@ -277,6 +286,13 @@ func (s *Supervisor) Restart(ctx context.Context, key string) (Result, error) {
 		t.baseline = false
 		_ = s.drv.ResetFailed(ctx, t.Unit)
 		err = s.drv.Restart(ctx, t.Unit)
+	} else if skipPre && t.Transient != nil {
+		declared := t.Transient
+		skipped := *declared
+		skipped.SkipPreExec = true
+		t.Transient = &skipped
+		err = s.launch(ctx, t)
+		t.Transient = declared
 	} else {
 		err = s.launch(ctx, t)
 	}

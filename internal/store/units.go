@@ -46,36 +46,15 @@ func (s *Store) PutUnitState(ctx context.Context, u UnitState) error {
 	return err
 }
 
-// AppendEvent stores one event the daemon raised
-func (s *Store) AppendEvent(ctx context.Context, e event.Event) error {
+// AppendEvent stores one event the daemon raised and returns its id
+func (s *Store) AppendEvent(ctx context.Context, e event.Event) (int64, error) {
 	if s.ReadOnly != "" {
-		return fmt.Errorf("%w: %s", ErrReadOnly, s.ReadOnly)
+		return 0, fmt.Errorf("%w: %s", ErrReadOnly, s.ReadOnly)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO events (at, level, type, service, group_name, message, detail) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	r, err := s.db.ExecContext(ctx, `INSERT INTO events (at, level, type, service, group_name, message, detail) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		e.At.UnixMilli(), e.Level, e.Type, e.Service, e.Group, e.Message, nullRaw(e.Detail))
-	return err
-}
-
-// Events lists the newest events first, at most limit
-func (s *Store) Events(ctx context.Context, limit int) ([]event.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT at, level, type, service, group_name, message, detail FROM events ORDER BY at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	defer rows.Close()
-	var out []event.Event
-	for rows.Next() {
-		var e event.Event
-		var at int64
-		var detail *string
-		if err := rows.Scan(&at, &e.Level, &e.Type, &e.Service, &e.Group, &e.Message, &detail); err != nil {
-			return nil, err
-		}
-		e.At = time.UnixMilli(at)
-		if detail != nil {
-			e.Detail = json.RawMessage(*detail)
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return r.LastInsertId()
 }

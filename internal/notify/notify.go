@@ -120,6 +120,7 @@ func Parse(o rawjson.Object) (Config, error) {
 	}
 	if !seen["desktop"] {
 		c.Channels = append([]Channel{Desktop{Name: "桌面通知"}}, c.Channels...)
+		seen["desktop"] = true
 	}
 	rules, err := o.Array("rules")
 	if err != nil {

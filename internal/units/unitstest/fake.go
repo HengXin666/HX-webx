@@ -18,6 +18,8 @@ type Fake struct {
 	calls    []string
 	Now      func() time.Time
 	FailNext map[string]error
+	// Jobs answers Run; nil runs every job successfully with no output
+	Jobs func(units.Job) units.JobResult
 }
 
 type fakeUnit struct {
@@ -211,4 +213,20 @@ func (f *Fake) ResetFailed(_ context.Context, unit string) error {
 	return nil
 }
 
-func (f *Fake) Journal(context.Context, string, int) ([]string, error) { return nil, nil }
+func (f *Fake) Journal(_ context.Context, unit string, lines int) ([]string, error) {
+	return []string{unit + " log line"}, nil
+}
+
+func (f *Fake) Run(_ context.Context, j units.Job) (units.JobResult, error) {
+	f.mu.Lock()
+	if err := f.record("job", j.Unit); err != nil {
+		f.mu.Unlock()
+		return units.JobResult{}, err
+	}
+	jobs := f.Jobs
+	f.mu.Unlock()
+	if jobs == nil {
+		return units.JobResult{}, nil
+	}
+	return jobs(j), nil
+}

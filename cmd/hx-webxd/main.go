@@ -23,7 +23,7 @@ import (
 )
 
 const usage = `usage:
-  hx-webxd serve  [--data-dir DIR] --listen 127.0.0.1:PORT [--no-units]
+  hx-webxd serve  [--data-dir DIR] [--listen 127.0.0.1:PORT] [--socket PATH] [--no-units]
   hx-webxd import --from OLD_DATA_DIR [--data-dir DIR] [--dry-run]
   hx-webxd check  [--data-dir DIR]
 `
@@ -83,17 +83,49 @@ func flags(name string) (*flag.FlagSet, *string) {
 	return fs, dataDir
 }
 
+// xdgDir is $<env>/hx-webx, else ~/<fallback>/hx-webx; empty when neither is known
+func xdgDir(env, fallback string) string {
+	if d := os.Getenv(env); d != "" {
+		return filepath.Join(d, "hx-webx")
+	}
+	if fallback == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, fallback, "hx-webx")
+}
+
 func serve(args []string, stderr io.Writer) error {
 	fs, dataDir := flags("serve")
-	listen := fs.String("listen", "", "address to listen on, such as 127.0.0.1:36100")
+	listen := fs.String("listen", "", "loopback address to listen on, such as 127.0.0.1:36100")
+	runtimeDir := xdgDir("XDG_RUNTIME_DIR", "")
+	defSocket := ""
+	if runtimeDir != "" {
+		defSocket = filepath.Join(runtimeDir, "hx-webxd.sock")
+	}
+	socket := fs.String("socket", defSocket, "Unix socket path; empty for none")
 	noUnits := fs.Bool("no-units", false, "serve the store only; adopt, start and watch no systemd units")
 	if err := fs.Parse(args); err != nil {
 		return exitCode(2)
 	}
-	if *listen == "" || *dataDir == "" {
-		return errors.New("serve needs --listen and a data dir")
+	if (*listen == "" && *socket == "") || *dataDir == "" {
+		return errors.New("serve needs --listen or --socket, and a data dir")
 	}
-	cfg := daemon.Config{DataDir: *dataDir, Listen: *listen}
+	cfg := daemon.Config{
+		DataDir: *dataDir, Listen: *listen, Socket: *socket,
+		AuthOff:     os.Getenv("HX_WEBX_AUTH") == "off",
+		KillEnabled: os.Getenv("KILL_ENABLED") != "false",
+	}
+	if conf := xdgDir("XDG_CONFIG_HOME", ".config"); conf != "" {
+		cfg.Tokens.AgentToken = filepath.Join(conf, "agent-token")
+		cfg.Tokens.InitialPassword = filepath.Join(conf, "INITIAL-PASSWORD.txt")
+	}
+	if runtimeDir != "" {
+		cfg.Tokens.DesktopToken = filepath.Join(runtimeDir, "token")
+	}
 	if !*noUnits {
 		dir, err := units.UserUnitDir()
 		if err != nil {

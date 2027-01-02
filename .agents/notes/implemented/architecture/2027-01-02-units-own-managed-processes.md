@@ -42,8 +42,7 @@ Go 守护进程要把这套做成一个驱动, 两个看护者, 并把 "谁重�
    意图和熔断状态存在库里 (`unit_state` 表, schema v2), 所以重启守护进程不会忘掉 "用户停了它" 或冷却到期时间。
 8. **隔离**: 服务和应用各一个 Supervisor, 各自的 slice, 记录和事件类型; 每个条目一把锁, Tick 遇到正在执行用户操作的条目就跳过, 一个 unit 的 stop 失败或崩溃循环不影响别的条目。
 9. **组**: 按成员顺序逐个启动, 每个等端口就绪 (127.0.0.1 和 ::1 都试, `readyTimeoutMs` 默认 8s) 再起下一个; 失败的成员报告后继续; 停止按反序。
-10. 在 HTTP API 落地前, `serve` 在回环地址上提供临时的 `GET /units`, `POST /units/{service|app}/{key}/{start|stop|restart|kill}`, `POST /groups/{name}/{start|stop}`, `GET /events`,
-    路径不是契约。`serve --no-units` 只开库不碰 unit。
+10. 服务与应用的启停, 状态和事件经 HTTP API 提供, 见 .agents/notes/implemented/architecture/2027-01-02-api-compat-layer.md; `serve --no-units` 只开库不碰 unit。
 
 ## Consequences
 

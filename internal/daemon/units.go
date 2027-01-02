@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HengXin666/HX-webx/internal/api"
 	"github.com/HengXin666/HX-webx/internal/event"
-	"github.com/HengXin666/HX-webx/internal/service"
 	"github.com/HengXin666/HX-webx/internal/store"
 	"github.com/HengXin666/HX-webx/internal/supervise"
 	"github.com/HengXin666/HX-webx/internal/units"
@@ -17,15 +17,11 @@ import (
 // tickEvery is how often each supervisor reads its units; one systemctl show per kind per tick
 const tickEvery = 2 * time.Second
 
-// manager holds the two supervisors; they share the driver and the store and nothing else
-type manager struct {
-	services *supervise.Supervisor
-	apps     *supervise.Supervisor
-	groups   map[service.Name][]string
+// records adapts the SQLite store to what a supervisor keeps; events go through the bus so the stream and alerts see them
+type records struct {
+	st  *store.Store
+	bus *api.Bus
 }
-
-// records adapts the SQLite store to what a supervisor keeps
-type records struct{ st *store.Store }
 
 func (r records) UnitRecords(ctx context.Context, kind string) ([]supervise.Record, error) {
 	rows, err := r.st.UnitStates(ctx, kind)
@@ -52,83 +48,44 @@ func (r records) PutUnitRecord(ctx context.Context, rec supervise.Record) error 
 }
 
 func (r records) AppendEvent(ctx context.Context, e event.Event) error {
-	return r.st.AppendEvent(ctx, e)
+	return r.bus.AppendEvent(ctx, e)
 }
 
-// startManager loads the declarations, installs the slices and adopts whatever already runs; it never starts anything itself
-func startManager(ctx context.Context, st *store.Store, drv units.Driver, unitDir string, log *slog.Logger) (*manager, error) {
+// supervisors checks the manager, installs the slices and makes the two supervisors; nothing is started
+func supervisors(ctx context.Context, rec records, drv units.Driver, unitDir string, log *slog.Logger) (*supervise.Supervisor, *supervise.Supervisor, error) {
 	if _, err := drv.Version(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if unitDir != "" {
 		wrote, err := units.WriteSlices(unitDir, units.DefaultSlices)
 		if err != nil {
-			return nil, fmt.Errorf("write slices: %w", err)
+			return nil, nil, fmt.Errorf("write slices: %w", err)
 		}
 		if len(wrote) > 0 {
 			log.Info("slice files written", "dir", unitDir, "slices", wrote)
 		}
 	}
-	m := &manager{
-		services: supervise.New(supervise.KindService, drv, records{st}, supervise.Options{Log: log}),
-		apps:     supervise.New(supervise.KindApp, drv, records{st}, supervise.Options{Log: log}),
-		groups:   map[service.Name][]string{},
-	}
-	svcs, err := st.Services(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var se []supervise.Entry
-	for _, s := range svcs {
-		if e, ok := supervise.ServiceEntry(s); ok {
-			se = append(se, e)
-		}
-	}
-	apps, err := st.Apps(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ae := make([]supervise.Entry, 0, len(apps))
-	for _, a := range apps {
-		ae = append(ae, supervise.AppEntry(a))
-	}
-	groups, err := st.Groups(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, g := range groups {
-		for _, member := range g.Members {
-			m.groups[g.Name] = append(m.groups[g.Name], string(member))
-		}
-	}
-	for _, p := range []struct {
-		sup     *supervise.Supervisor
-		entries []supervise.Entry
-	}{{m.services, se}, {m.apps, ae}} {
-		if err := p.sup.Load(ctx, p.entries); err != nil {
-			return nil, err
-		}
-		if err := p.sup.Adopt(ctx); err != nil {
-			return nil, fmt.Errorf("adopt: %w", err)
-		}
-	}
-	for _, sup := range []*supervise.Supervisor{m.services, m.apps} {
-		go loop(ctx, sup, log)
-	}
-	return m, nil
+	return supervise.New(supervise.KindService, drv, rec, supervise.Options{Log: log}),
+		supervise.New(supervise.KindApp, drv, rec, supervise.Options{Log: log}), nil
 }
 
-func loop(ctx context.Context, sup *supervise.Supervisor, log *slog.Logger) {
-	t := time.NewTicker(tickEvery)
+func every(ctx context.Context, d time.Duration, fn func()) {
+	t := time.NewTicker(d)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := sup.Tick(ctx); err != nil && ctx.Err() == nil {
-				log.Warn("tick", "err", err)
-			}
+			fn()
 		}
 	}
+}
+
+func tickLoop(ctx context.Context, sup *supervise.Supervisor, log *slog.Logger) {
+	every(ctx, tickEvery, func() {
+		if err := sup.Tick(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("tick", "err", err)
+		}
+	})
 }
