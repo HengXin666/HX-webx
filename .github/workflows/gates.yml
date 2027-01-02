@@ -80,6 +80,25 @@ jobs:
       - name: Agent Note gates
         run: npm run verify-notes
 
+  # hx-webxd, the Go daemon replacing the Node server (#47)
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
   # Contract rule 8: the image is built here and nowhere else. A PR builds it to prove the Dockerfile; a main
   # commit that passed gates is pushed as ghcr.io/hengxin666/hx-webx:<sha> (and :main) for scripts/redeploy.sh to pull.
   # See .agents/notes/implemented/process/2027-01-01-image-built-in-ci.md

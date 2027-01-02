@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "channels": [
+    { "id": "desktop", "type": "desktop", "name": "桌面通知", "enabled": true },
+    { "id": "bark", "type": "webhook", "name": "Bark", "enabled": true, "url": "https://api.day.app/FAKE-SECRET-url-0003/{{title}}/{{body}}", "method": "GET", "headers": { "X-Token": "FAKE-SECRET-header-0004" } }
+  ],
+  "rules": [ { "kinds": ["service.*"], "minLevel": "warn", "channels": ["desktop", "bark"] } ],
+  "quietHours": { "enabled": true, "start": "23:00", "end": "07:00", "timezone": "Asia/Shanghai", "allowErrors": true },
+  "center": { "lastReadAt": 1767000000000 }
+}
