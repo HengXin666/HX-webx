@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "apps": [
+    {
+      "id": "hx-mitemite",
+      "title": "HX-MiteMite",
+      "kind": "desktop",
+      "runner": { "type": "transient", "exec": ["/home/hx/Apps/HX-MiteMite.AppImage"], "env": { "QT_QPA_PLATFORM": "wayland" } },
+      "desktopId": "hx-mitemite",
+      "icon": "/home/hx/.local/share/icons/hx-mitemite.png",
+      "pinned": true,
+      "autostart": false,
+      "createdAt": 1766000000000,
+      "updatedAt": 1767000000000
+    },
+    {
+      "id": "syncthing",
+      "title": "Syncthing",
+      "kind": "service",
+      "runner": { "type": "unit", "unit": "syncthing.service" },
+      "url": "http://127.0.0.1:8384",
+      "health": { "url": "http://127.0.0.1:8384/rest/noauth/health" },
+      "pinned": false,
+      "autostart": true,
+      "createdAt": 1766000000001,
+      "updatedAt": 1767000000001,
+      "pinnedOrder": 3
+    }
+  ],
+  "rejected": [ { "id": "Bad Id", "runner": {} } ]
+}

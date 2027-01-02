@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "updatedAt": 1767225600000,
+  "groups": [
+    { "name": "infra", "title": " Infra ", "order": 0, "members": ["hx-pxy", "GH-POOL", "hx-pxy", "gone-service"], "source": "manual", "createdAt": 1765000000000, "updatedAt": 1767000000000, "color": "teal" },
+    { "name": "dev", "order": 2, "members": ["scratch"], "source": "cli", "createdAt": 1765000000001, "updatedAt": 1767000000001 }
+  ],
+  "layout": "grid"
+}

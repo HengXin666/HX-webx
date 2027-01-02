@@ -19,12 +19,16 @@
     "enabled": true,
     "guarded": [
       "server/src/**",
-      "web/src/**"
+      "web/src/**",
+      "cmd/**",
+      "internal/**"
     ],
     "exempt": [
       "**/*.md",
       "**/*.test.*",
       "**/*.spec.*",
+      "**/*_test.go",
+      "**/testdata/**",
       "**/__snapshots__/**",
       ".agents/**",
       "**/.agents/**"
@@ -36,13 +40,16 @@
     "required": false,
     "roots": [
       "server/src",
-      "web/src"
+      "web/src",
+      "cmd",
+      "internal"
     ],
     "exclude": [
       ".agents/**",
       "**/.agents/**",
       "**/*.spec.*",
-      "**/*.test.*"
+      "**/*.test.*",
+      "**/*_test.go"
     ],
     "extensions": [
       ".ts",

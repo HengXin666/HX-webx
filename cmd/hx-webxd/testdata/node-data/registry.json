@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "updatedAt": 1767225600000,
+  "services": [
+    {
+      "name": "hx-pxy",
+      "host": "127.0.0.1",
+      "port": 9090,
+      "protocol": "http",
+      "healthPath": "/healthz",
+      "description": "proxy control plane",
+      "workdir": "/home/hx/code/hx-pxy",
+      "startCommand": "./hx-pxyd serve",
+      "source": "cli",
+      "createdAt": 1765000000000,
+      "updatedAt": 1767000000000,
+      "ttlMs": 0,
+      "pinned": true,
+      "egressGroup": "direct",
+      "env": { "HXP_TOKEN": "FAKE-SECRET-env-0001", "LOG_LEVEL": "info" },
+      "preStart": "make fmt",
+      "stopTimeoutMs": 3000,
+      "readyTimeoutMs": 15000,
+      "futureField": { "kept": true }
+    },
+    {
+      "name": "gh-pool",
+      "host": "127.0.0.1",
+      "port": 8787,
+      "protocol": "http",
+      "path": "/api",
+      "source": "ai",
+      "createdAt": 1765000000001,
+      "updatedAt": 1767000000001,
+      "ttlMs": 0
+    },
+    {
+      "name": "scratch",
+      "port": 5173,
+      "source": "manual",
+      "createdAt": 1765000000002,
+      "updatedAt": 1767000000002,
+      "ttlMs": 3600000
+    },
+    {
+      "name": "bad-port",
+      "port": 70000,
+      "source": "manual",
+      "createdAt": 1765000000003,
+      "updatedAt": 1767000000003,
+      "ttlMs": 0,
+      "startCommand": "run --token FAKE-SECRET-cmd-0002"
+    }
+  ]
+}
