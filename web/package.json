@@ -12,7 +12,7 @@
     "test:route": "esbuild scripts/route.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/route.test.mjs --log-level=error && node node_modules/.cache/route.test.mjs"
   },
   "dependencies": {
-    "@hx/ui": "file:../../../HXLoLis/components/HX-UI",
+    "@hx/ui": "https://github.com/HengXin666/HX-UI/releases/download/v2.31.0/hx-ui-2.31.0.tgz",
     "lucide-react": "1.77.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

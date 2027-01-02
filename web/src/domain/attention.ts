@@ -53,8 +53,8 @@ export function computeAttention({ services, groups, info, watchdog, notify, now
     items.push({
       id: 'env:exec',
       level: 'error',
-      title: '面板无法启动/停止任何服务 (执行通道不可用)',
-      detail: info.execReason ?? '缺少 nsenter 或宿主侧 setpriv, 面板的启动/停止与看护的自愈都会失效',
+      title: '守护进程不管理 systemd unit, 无法启动/停止任何服务',
+      detail: `${info.execDetail || 'systemd --user 不可用'}; 服务的启停, 看护和应用启动器都只读`,
       to: href({ page: 'settings', section: 'about' }),
     });
   }
@@ -67,11 +67,12 @@ export function computeAttention({ services, groups, info, watchdog, notify, now
       to: href({ page: 'settings', section: 'about' }),
     });
   }
-  if (watchdog && !watchdog.enabled) {
+  // Without units there is nothing to watch, and the exec row above already says why
+  if (watchdog && !watchdog.enabled && info?.execMode !== 'unavailable') {
     items.push({
       id: 'env:watchdog-off',
       level: 'warn',
-      title: '崩溃看护已关闭 (HX_WEBX_WATCHDOG=false)',
+      title: '崩溃看护未运行',
       detail: '服务异常退出后不会自动重启, 也不会发桌面通知; 事件流仍照常记录',
       to: WATCHDOG,
     });

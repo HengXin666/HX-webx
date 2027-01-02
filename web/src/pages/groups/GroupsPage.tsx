@@ -32,7 +32,7 @@ export function GroupsPage({ creating }: { creating: boolean }) {
     <>
       <PageHeader
         title="部署"
-        description="服务组: 按顺序一键启动 / 反序关闭; 开机自启在「自启动」页设置"
+        description="服务组: 按顺序一键启动 / 反序关闭; 开机拉起由每个服务的「常驻」开关决定"
         actions={
           <LinkButton to={href({ page: 'group-new' })} size="sm">
             <Plus /> 新建服务组

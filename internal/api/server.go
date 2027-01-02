@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HengXin666/HX-webx/internal/alert"
+	"github.com/HengXin666/HX-webx/internal/appmgr"
 	"github.com/HengXin666/HX-webx/internal/service"
 	"github.com/HengXin666/HX-webx/internal/store"
 	"github.com/HengXin666/HX-webx/internal/supervise"
@@ -35,6 +36,11 @@ type Config struct {
 	Units    units.Driver
 	// UnitsReason says why units are not managed; empty when they are
 	UnitsReason string
+	// AppMgr registers and updates apps; nil answers its routes 503 with AppMgrReason
+	AppMgr       *appmgr.Manager
+	AppMgrReason string
+	// Web serves the console for every path outside /api and /proxy; nil answers those 404 JSON
+	Web         http.Handler
 	KillEnabled bool
 	DataDir     string
 	Listen      []string
@@ -52,6 +58,7 @@ type Server struct {
 	startedAt time.Time
 	// mu serializes read-modify-write of declarations
 	mu      sync.Mutex
+	mgrMu   sync.Mutex
 	deploys sync.Map
 }
 
@@ -103,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	s.serviceRoutes(mux)
 	s.groupRoutes(mux)
 	s.appRoutes(mux)
+	s.appMgrRoutes(mux)
 	s.credentialRoutes(mux)
 	s.notifyRoutes(mux)
 	s.opsRoutes(mux)
@@ -118,9 +126,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/reminders", gone)
 	mux.HandleFunc("/api/reminders/", gone)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if s.Web != nil && !apiPath(r.URL.Path) {
+			s.Web.ServeHTTP(w, r)
+			return
+		}
 		writeRaw(w, http.StatusNotFound, map[string]any{"ok": false, "error": "未找到: " + r.Method + " " + r.URL.Path})
 	})
 	return s.guard(mux)
+}
+
+// apiPath is a path the console never owns: an unknown /api or /proxy route stays a JSON 404 for agents
+func apiPath(p string) bool {
+	for _, prefix := range []string{"/api", "/proxy"} {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func gone(w http.ResponseWriter, _ *http.Request) {
@@ -149,7 +171,7 @@ func statusOf(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, store.ErrReadOnly):
 		return http.StatusServiceUnavailable
-	case errors.Is(err, supervise.ErrUnknown):
+	case errors.Is(err, supervise.ErrUnknown), errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound
 	}
 	return http.StatusInternalServerError

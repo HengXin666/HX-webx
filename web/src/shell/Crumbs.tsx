@@ -29,10 +29,6 @@ function trail(route: Route): Array<{ label: string; to?: string }> {
       return [...root, { label: route.name, to: groupHref(route.name) }, { label: '编辑' }];
     case 'group-new':
       return [...root, { label: '新建服务组' }];
-    case 'reminder-new':
-      return [...root, { label: '新建' }];
-    case 'reminder-edit':
-      return [...root, { label: '编辑' }];
     case 'notifications':
       return [...root, { label: NOTIFY_LABEL[route.tab]! }];
     case 'notify-channel':

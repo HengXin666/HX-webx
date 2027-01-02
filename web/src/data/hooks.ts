@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { computeAttention } from '../domain/attention';
 import type { NotifyConfigView, NotifySummary, SnapshotServer, WatchdogSummary } from '../platformTypes';
-import type { ReminderList, ServiceGroup, ServiceGroupView, ServiceView } from '../types';
+import type { ServiceGroup, ServiceGroupView, ServiceView } from '../types';
 import { useResource } from './store';
 
 export const CORE_PERIOD = 3000;
@@ -53,7 +53,6 @@ export function useAttention() {
 }
 
 export const useNotifySummary = () => useResource<NotifySummary>('notifications', CORE_PERIOD).data ?? null;
-export const useReminders = (periodMs = 30_000) => useResource<ReminderList>('reminders', periodMs);
 
 // Groups with their description and source merged in from /api/groups, which the snapshot leaves out
 export function useGroupsWithDecl() {

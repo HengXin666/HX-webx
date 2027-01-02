@@ -37,9 +37,6 @@ const pages: Route[] = [
   { page: 'notify-channel', id: 'desktop' },
   { page: 'notify-channel', id: 'new' },
   { page: 'notify-channel', id: 'ntfy-phone' },
-  { page: 'reminders' },
-  { page: 'reminder-new' },
-  { page: 'reminder-edit', id: 'r1' },
   { page: 'settings', section: 'general' },
   { page: 'settings', section: 'credentials' },
   { page: 'settings', section: 'ai' },
@@ -66,7 +63,8 @@ rewrite('/monitor', '/monitor/resources');
 rewrite('/resources', '/monitor/resources');
 rewrite('/ops', '/monitor/watchdog');
 rewrite('/settings', '/settings/general');
-rewrite('/reminders/r1', '/reminders');
+rewrite('/reminders', '/settings/about');
+rewrite('/reminders/r1/edit', '/settings/about');
 rewrite('/overview/extra', '/overview');
 rewrite('/notifications', '/notifications/center');
 rewrite('/notifications/bogus', '/notifications/center');

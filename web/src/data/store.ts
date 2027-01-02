@@ -20,6 +20,8 @@ interface Entry {
   // Set by invalidate; an answer to a request sent before it does not clear stale, so a mutation is never lost to a poll in flight
   invalidatedAt: number;
   periods: Map<string, number>;
+  // Lower bound on the period, set while the live stream covers the key; 0 when it does not
+  floor: number;
   listeners: Set<() => void>;
 }
 
@@ -31,14 +33,14 @@ let lastInput = Date.now();
 function entry(key: string): Entry {
   let e = entries.get(key);
   if (!e) {
-    e = { snap: { at: 0 }, stale: true, fetchedAt: 0, invalidatedAt: 0, periods: new Map(), listeners: new Set() };
+    e = { snap: { at: 0 }, stale: true, fetchedAt: 0, invalidatedAt: 0, periods: new Map(), floor: 0, listeners: new Set() };
     entries.set(key, e);
   }
   return e;
 }
 
 function periodOf(e: Entry, now: number): number {
-  const base = Math.min(...e.periods.values());
+  const base = Math.max(Math.min(...e.periods.values()), e.floor);
   return now - lastInput > IDLE_AFTER ? Math.max(base, IDLE_PERIOD) : base;
 }
 
@@ -97,6 +99,12 @@ function tick(): void {
         schedule();
       });
   }
+  schedule();
+}
+
+// Slows polling of keys something else keeps fresh (the live stream); 0 restores each view's own period
+export function setPeriodFloor(keys: readonly string[], ms: number): void {
+  for (const k of keys) entry(k).floor = ms;
   schedule();
 }
 

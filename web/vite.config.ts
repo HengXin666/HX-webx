@@ -11,7 +11,7 @@ const proxy = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // @hx/ui is a file: link with its own node_modules; one copy of each shared runtime keeps hooks, the toast store and icons single
+  // @hx/ui declares these too; one copy of each shared runtime keeps hooks, the toast store and icons single
   resolve: { dedupe: ['react', 'react-dom', 'sonner', 'lucide-react'] },
   // Vite listens on [::1] only without an explicit host, while registrations use 127.0.0.1
   server: { port, host: '127.0.0.1', proxy },

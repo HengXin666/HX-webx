@@ -1,4 +1,4 @@
-// Launcher: search (?q), kind filter (?kind), logs docked beside the grid (?log), discovery inline (?discover)
+// Launcher: search (?q), kind filter (?kind), logs docked beside the grid (?log), the app manager inline (?tidy; ?discover is its old name)
 import { useEffect, useMemo, useRef } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hx/ui/ui/alert';
 import { Button } from '@hx/ui/ui/button';
@@ -6,17 +6,17 @@ import { Chip, ChipGroup } from '@hx/ui/ui/chip-group';
 import { Input } from '@hx/ui/ui/input';
 import { Kbd } from '@hx/ui/ui/kbd';
 import { cn } from '@hx/ui/utils';
-import { Rocket, Search, Sparkles, TriangleAlert } from 'lucide-react';
+import { PackageCheck, Rocket, Search, TriangleAlert } from 'lucide-react';
 import type { AppsSnapshot, AppView } from '../../appTypes';
 import { appAction } from '../../data/appActions';
 import { quiet } from '../../data/actions';
 import { useResource } from '../../data/store';
 import { isLive, matchesApp, primaryOf } from '../../domain/appState';
 import { useQuery } from '../../router';
-import { EmptyState, Loading, PageHeader, Section } from '../../ui/kit';
+import { EmptyState, Loading, PageHeader } from '../../ui/kit';
 import { AppTile } from './AppTile';
-import { DiscoverPanel } from './DiscoverPanel';
 import { LogsPanel } from './LogsPanel';
+import { ManagePanel } from './ManagePanel';
 
 const KINDS = [
   { key: 'desktop', label: '桌面程序', test: (a: AppView) => a.kind === 'desktop' },
@@ -42,7 +42,7 @@ export function LauncherPage() {
   const q = (query.get('q') ?? '').trim().toLowerCase();
   const kind = query.get('kind') ?? '';
   const log = query.get('log') ?? '';
-  const discover = query.get('discover') === '1';
+  const tidy = query.get('tidy') === '1' || query.get('discover') === '1';
   const search = useRef<HTMLInputElement>(null);
 
   const apps = snap.data?.apps ?? [];
@@ -87,8 +87,8 @@ export function LauncherPage() {
         title="启动器"
         description={snap.data ? `${apps.length} 个程序 · ${running} 个在运行 · 进程归 systemd 托管, 面板重启不影响它们` : '读取中'}
         actions={
-          <Button variant={discover ? 'secondary' : 'outline'} size="sm" onClick={() => setQuery({ discover: discover ? '' : '1' })}>
-            <Sparkles /> 发现本机程序
+          <Button variant={tidy ? 'secondary' : 'outline'} size="sm" onClick={() => setQuery({ tidy: tidy ? '' : '1', discover: '' })}>
+            <PackageCheck /> 整理与更新
           </Button>
         }
       >
@@ -127,7 +127,9 @@ export function LauncherPage() {
         </Alert>
       )}
 
-      {(discover || (snap.data && apps.length === 0)) && <DiscoverPanel onClose={apps.length > 0 ? () => setQuery({ discover: '' }) : undefined} />}
+      {snap.data && (tidy || apps.length === 0) && (
+        <ManagePanel snap={snap.data} onClose={apps.length > 0 ? () => setQuery({ tidy: '', discover: '', confirm: '', target: '' }) : undefined} />
+      )}
 
       <div className={cn('grid items-start gap-4', logApp && 'lg:grid-cols-[minmax(0,1fr)_minmax(360px,40%)]')}>
         <div className="flex min-w-0 flex-col gap-5">
@@ -157,17 +159,6 @@ export function LauncherPage() {
                 </section>
               )}
             </>
-          )}
-          {(snap.data?.orphans.length ?? 0) > 0 && (
-            <Section title="未登记的单元" description="hx-app-* 单元在跑但启动器里没有它的记录 (多半来自恢复前的备份); 启动器不会停掉它">
-              <ul className="flex flex-col gap-1 font-mono text-xs">
-                {snap.data!.orphans.map((o) => (
-                  <li key={o.unit}>
-                    {o.unit} {o.mainPid ? `pid ${o.mainPid}` : ''}
-                  </li>
-                ))}
-              </ul>
-            </Section>
           )}
         </div>
         {logApp && <LogsPanel key={logApp.id} app={logApp} onClose={() => setLog('')} />}

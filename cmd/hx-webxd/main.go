@@ -16,6 +16,7 @@ import (
 	// Quiet hours name IANA zones; embedded so validation does not depend on the host's zoneinfo
 	_ "time/tzdata"
 
+	"github.com/HengXin666/HX-webx/internal/appmgr"
 	"github.com/HengXin666/HX-webx/internal/daemon"
 	"github.com/HengXin666/HX-webx/internal/legacy"
 	"github.com/HengXin666/HX-webx/internal/store"
@@ -23,7 +24,7 @@ import (
 )
 
 const usage = `usage:
-  hx-webxd serve  [--data-dir DIR] [--listen 127.0.0.1:PORT] [--socket PATH] [--no-units]
+  hx-webxd serve  [--data-dir DIR] [--listen 127.0.0.1:PORT] [--socket PATH] [--no-units] [--web-root DIR]
   hx-webxd import --from OLD_DATA_DIR [--data-dir DIR] [--dry-run]
   hx-webxd check  [--data-dir DIR]
   hx-webxd app    scan|add|list|check|update|rollback|remove|trash ...   (hx-webxd app for details)
@@ -111,6 +112,7 @@ func serve(args []string, stderr io.Writer) error {
 	}
 	socket := fs.String("socket", defSocket, "Unix socket path; empty for none")
 	noUnits := fs.Bool("no-units", false, "serve the store only; adopt, start and watch no systemd units")
+	webRoot := fs.String("web-root", "", "built console to serve (web/dist); empty serves none")
 	if err := fs.Parse(args); err != nil {
 		return exitCode(2)
 	}
@@ -121,6 +123,10 @@ func serve(args []string, stderr io.Writer) error {
 		DataDir: *dataDir, Listen: *listen, Socket: *socket,
 		AuthOff:     os.Getenv("HX_WEBX_AUTH") == "off",
 		KillEnabled: os.Getenv("KILL_ENABLED") != "false",
+		WebRoot:     *webRoot,
+	}
+	if mc, err := appmgr.ConfigFromEnv(); err == nil {
+		cfg.AppMgr = &mc
 	}
 	if conf := xdgDir("XDG_CONFIG_HOME", ".config"); conf != "" {
 		cfg.Tokens.AgentToken = filepath.Join(conf, "agent-token")

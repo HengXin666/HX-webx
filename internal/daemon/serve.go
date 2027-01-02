@@ -16,10 +16,12 @@ import (
 
 	"github.com/HengXin666/HX-webx/internal/alert"
 	"github.com/HengXin666/HX-webx/internal/api"
+	"github.com/HengXin666/HX-webx/internal/appmgr"
 	"github.com/HengXin666/HX-webx/internal/notify"
 	"github.com/HengXin666/HX-webx/internal/store"
 	"github.com/HengXin666/HX-webx/internal/supervise"
 	"github.com/HengXin666/HX-webx/internal/units"
+	"github.com/HengXin666/HX-webx/internal/webui"
 )
 
 const (
@@ -42,6 +44,10 @@ type Config struct {
 	KillEnabled bool
 	// Desktop shows notifications; nil uses notify-send
 	Desktop alert.Desktop
+	// WebRoot is the built console (web/dist); empty serves no console
+	WebRoot string
+	// AppMgr configures the app manager behind /api/apps/scan and friends; nil leaves those routes 503
+	AppMgr *appmgr.Config
 }
 
 // Serve listens first so liveness answers during migrations, then opens the store, loads auth and turns ready.
@@ -53,6 +59,13 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	defer lock.Release()
 
+	var web *webui.Handler
+	if cfg.WebRoot != "" {
+		if web, err = webui.New(cfg.WebRoot); err != nil {
+			return err
+		}
+		defer web.Close()
+	}
 	lns, err := listen(cfg)
 	if err != nil {
 		return err
@@ -96,6 +109,9 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 		log.Warn("store is read-only", "reason", st.ReadOnly)
 	}
 	s, err := build(ctx, cfg, st, addrs, r, log)
+	if err == nil && web != nil {
+		s.Web = web
+	}
 	if err != nil {
 		stop()
 		return err
@@ -215,6 +231,7 @@ func build(ctx context.Context, cfg Config, st *store.Store, addrs []string, r *
 		}
 	}
 	c.UnitsReason = r.Units
+	c.AppMgr, c.AppMgrReason = appManager(cfg, c, st, log)
 	s := api.New(c)
 	if c.Services != nil {
 		if err := s.Reload(ctx); err != nil {
@@ -233,6 +250,26 @@ func build(ctx context.Context, cfg Config, st *store.Store, addrs []string, r *
 		go every(ctx, sweepEvery, func() { s.Sweep(ctx) })
 	}
 	return s, nil
+}
+
+// appManager builds the manager on the daemon's own store, restarting through the same systemd driver as the supervisors
+func appManager(cfg Config, c api.Config, st *store.Store, log *slog.Logger) (*appmgr.Manager, string) {
+	switch {
+	case cfg.AppMgr == nil:
+		return nil, "not configured by this run"
+	case st.ReadOnly != "":
+		return nil, "the store is read-only"
+	}
+	mc := *cfg.AppMgr
+	if u, ok := c.Units.(appmgr.Units); ok && c.Apps != nil {
+		mc.Units = u
+	}
+	m, err := appmgr.New(mc, st)
+	if err != nil {
+		log.Warn("app manager off", "err", err)
+		return nil, err.Error()
+	}
+	return m, ""
 }
 
 type readiness struct {

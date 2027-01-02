@@ -60,6 +60,15 @@ export interface RunView {
   note?: string;
   recentLog: string;
   respawn?: RespawnState;
+  // Read from the service's systemd unit; absent for a service the daemon has never run
+  unit?: string;
+  memoryBytes?: number;
+  cpuNanos?: number;
+  tasks?: number;
+  // the unit runs an older declaration; the next restart applies the current one
+  stale?: boolean;
+  // derived in the panel from two cpuNanos readings; null until the second one
+  cpuPercent?: number | null;
 }
 
 // The panel reads services from /api/snapshot, which leaves out uptimeSec, lastCheckedAt and recentLog
@@ -148,10 +157,9 @@ export interface ServerInfo {
   execMode: string;
   execDetail: string;
   execReason?: string;
-  hostPid: number;
   hostUid: number;
   hostGid: number;
-  hostHome: string;
+  listen: string[];
   dataDir: string;
   uptimeSec: number;
   startedAt: number;
@@ -159,8 +167,6 @@ export interface ServerInfo {
   apiPrefix: string;
   pid: number;
   bootedAt: number;
-  /** Running services still inside the panel cgroup: they die with the next panel restart */
-  cgroupTrapped: string[];
   build: { commit: string | null };
 }
 
@@ -251,80 +257,37 @@ export interface OpsEventsResponse {
   bytes: number;
 }
 
-export interface OpsWatchdogItem {
-  name: string;
-  managed: boolean;
-  configurable: boolean;
-  enabled: boolean;
-  autoRestarts: number;
-  lastRestartAt: number | null;
-  circuitOpenUntil: number | null;
-  circuitOpenCount: number;
-  crashCountInWindow: number;
-  disabledAt: number | null;
-  disabledReason?: string;
-  note?: string;
+// One supervisor entry as hx-webxd reads it from its unit; services and apps share the shape, kind tells them apart
+export interface UnitStatus {
+  kind: 'service' | 'app';
+  key: string;
+  unit: string;
+  active: string;
+  sub: string;
+  mainPid: number;
+  nRestarts: number;
+  exitStatus: number;
+  memoryBytes?: number;
+  cpuNanos?: number;
+  tasks?: number;
+  // RFC 3339; absent while the unit has never run
+  since?: string;
+  slice?: string;
+  stale?: boolean;
+  intent?: 'run' | 'stopped';
+  pinned?: boolean;
+  breaker: { phase: 'closed' | 'cooling' | 'disabled'; crashes?: string[]; trips?: number; until?: string };
 }
 
 export interface OpsWatchdogResponse {
   enabled: boolean;
   intervalMs: number;
-  stats: {
-    watched: number;
-    armed: number;
-    restarting: number;
-    circuitOpen: number;
-    disabled: number;
-    totalAutoRestarts: number;
-  };
+  watched: number;
+  circuitOpen: number;
+  disabled: number;
+  autoRestarts: number;
   notify: { available: boolean; reason?: string; source?: string };
-  items: OpsWatchdogItem[];
-}
-
-export interface ReminderSound {
-  kind: 'system' | 'none';
-  file?: string;
-}
-
-// webx pops a desktop notification; island leaves the sound and card to HX-Island
-export type ReminderDeliver = 'webx' | 'island';
-
-export interface Reminder {
-  id: string;
-  name: string;
-  enabled: boolean;
-  intervalMinutes: number;
-  title: string;
-  body: string;
-  icon?: string;
-  sound: ReminderSound;
-  // true keeps the desktop notification until the user closes it
-  sticky: boolean;
-  deliver: ReminderDeliver;
-  createdAt: number;
-  updatedAt: number;
-  lastFiredAt: number | null;
-  fireCount: number;
-  nextInMs: number;
-  soundAvailable: boolean;
-}
-
-export interface ReminderList {
-  items: Reminder[];
-  sounds: Array<{ label: string; file: string }>;
-  minIntervalMinutes: number;
-}
-
-export interface ReminderInput {
-  name: string;
-  enabled?: boolean;
-  intervalMinutes?: number;
-  title?: string;
-  body?: string;
-  icon?: string;
-  sound?: ReminderSound;
-  sticky?: boolean;
-  deliver?: ReminderDeliver;
+  items: UnitStatus[];
 }
 
 export type CredentialType = 'bearer' | 'basic' | 'header' | 'form-login';
@@ -350,12 +313,3 @@ export interface CredentialListItem {
   hint: string;
   note?: string;
 }
-
-export type {
-  ResourceAlert,
-  ResourceRow,
-  ResourceServiceHistory,
-  ResourceSnapshot,
-  ResourceSystemPoint,
-  ResourcesResponse,
-} from './resourceTypes';

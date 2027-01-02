@@ -28,11 +28,13 @@ Status: implemented
 6. **回滚**: 脚本声明了 `rollback` 就交给脚本; 否则软链回到记下的上一版本 (没记就取 `.old` 里本应用最新的), 当前版本进 `.old`, 所以再回滚一次就是撤销。
 7. **接口**: `appmgr.Manager` 是 HTTP API (PR 3) 要调的服务: Scan, List, Get, Register, RegisterFile, RegisterCandidate, Check, Update, Rollback, Remove, Trash。
    CLI `hx-webxd app ...` 直接用它; 写命令拿数据目录的写锁, 守护进程在跑时被拒绝 (单写者), scan 和 list 只读打开库。
+   守护进程在跑时同样的动作走它的 `/api/apps/scan|register|{id}/check|update|rollback|trash` (见 .agents/notes/implemented/architecture/2027-01-02-console-served-by-daemon.md), 登记后立刻交给看护者。
+   注销只有 `store.UnregisterApp` 一个函数, CLI 和 `DELETE /api/apps/{id}` 共用。
    登记从扫描候选来时, 只有版本文件没有软链的 AppImage 会在旁边新建软链 (只增不删)。
 
 ## Consequences
 
-- CLI 在守护进程运行时只能 scan / list; add 等要等 PR 3 的 API 接上 Manager。守护进程启动时才把新登记的应用交给看护者, API 接上前用 CLI 登记的应用要重启守护进程才被接管
+- CLI 在守护进程运行时只能 scan / list, 写操作走守护进程的 API; 守护进程停着时用 CLI 登记的应用, 下次启动时交给看护者
 - 主人自己的 update.sh 和 hx-webxd 的下载安装走同一个布局, 两边混用不会打架; 但 hx-webxd 的下载安装不写 `swap.json`, 不做应用自己的 "新版确认" 守卫, 需要守卫的应用应声明 `update.script`
 - `.old` 会慢慢长, 靠扫描报告和 `app trash` 由主人决定
 - 脚本以主人的权限运行, 只来自本机路径或经 sums 校验的发布资产

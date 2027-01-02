@@ -65,11 +65,12 @@ Status: implemented
 | `GET/PUT/DELETE /api/credentials[/:service]`, `GET /api/credentials/coverage` | 照旧 | 校验变严: 缺必填字段 400 (Node 只查 type) |
 | `GET /api/auth/status`, `POST /api/auth/login|logout` | 照旧 | 429 节流, 登录成败进事件 |
 | `/proxy/:name/*`, `/proxy/:name` | 照旧 | 见上第 5 条 |
-| `GET /api/apps`, `GET/POST/PUT/DELETE /api/apps[/:id]`, `POST .../start|stop|restart`, `GET .../logs` | 改形状 | `{ apps: [声明 + status] }`, 只有面板用, 前端在后面的 PR 跟上 |
+| `GET /api/apps`, `GET/POST/PUT/DELETE /api/apps[/:id]`, `POST .../start|stop|restart`, `GET .../logs` | 改形状 | `{ apps: [声明 + status + managed], units, unitsReason, manager }`, 只有面板用; 面板的转换见 .agents/notes/implemented/architecture/2027-01-02-console-served-by-daemon.md |
+| `GET /api/apps/scan`, `POST /api/apps/register`, `POST /api/apps/:id/check|update|rollback`, `POST /api/apps/trash` | 新增 | 应用管理 (`appmgr.Manager`) 由守护进程执行, 它拿着库的写锁 |
 | `GET /api/services/:name/icon`, `GET /favicon.ico` | 简化 | 声明的 icon (绝对地址 302) 或服务的 `/favicon.ico`; manifest / `<link>` 发现不移植; 面板 favicon 204 |
 | `GET /healthz` | 照旧 | 免登录 |
 | `/api/reminders/*` | 去掉 | 410, 提醒已移到 HX-Island |
-| `/api/apps/claims`, `/api/apps/discover`, `/api/apps/import`, `/api/apps-icon`, `/api/apps/:id/icon` | 去掉 | 桌面条目扫描只为面板服务, 前端 PR 再定 |
+| `/api/apps/claims`, `/api/apps/discover`, `/api/apps/import`, `/api/apps-icon`, `/api/apps/:id/icon` | 去掉 | 发现与导入由 `/api/apps/scan` + `/api/apps/register` 取代; 面板画类型图标 |
 | `/api/ops/resources*` | 去掉 | 每个 unit 的内存, CPU, 任务数已在 `run` 里; 历史曲线不移植 |
 | `/api/autostart*` | 不存在 | Node 里早已随 pinned 删掉, 文档过时 |
 
@@ -80,7 +81,7 @@ Status: implemented
 - 重新部署的构建输出只回到步骤消息的尾巴 (脱敏后), 不进服务的 journald
 - 事件里的消息入库前就脱敏, 原文不落库
 - 多了一个依赖 `golang.org/x/crypto`, 只用它的 scrypt, 为了认 Node 存的口令哈希
-- Node 的前端还对着 Node; 切换 (PR 4) 前 hx-webxd 另开端口, 两边不会同时管一个 unit, 前提是切换时只留一边
+- 面板由 `serve --web-root` 托管 (PR 5); 切换 (PR 4) 前 hx-webxd 另开端口, 两边不会同时管一个 unit, 前提是切换时只留一边
 
 ## Alternatives considered
 
