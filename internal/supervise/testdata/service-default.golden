@@ -1,0 +1,25 @@
+systemd-run
+--user
+--quiet
+--unit=hx-svc-api.service
+--slice=hx-webx-svc.slice
+--description=HX-webx service api
+--property=Type=exec
+--property=KillMode=control-group
+--property=Restart=on-failure
+--property=RestartSec=2s
+--property=RestartSteps=3
+--property=RestartMaxDelaySec=30s
+--property=StartLimitIntervalSec=120s
+--property=StartLimitBurst=6
+--property=TimeoutStopSec=5s
+--property=RemainAfterExit=yes
+--property=SyslogIdentifier=hx-svc-api
+--setenv=HX_WEBX_SPEC=2260f177c871390d
+--setenv=HX_WEBX_SERVICE=api
+--setenv=PORT=3000
+--working-directory=/srv/it's api
+--
+/bin/bash
+-lc
+cd '/srv/it'\''s api' && exec /bin/bash -c 'npm run start; echo done'

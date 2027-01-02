@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/HengXin666/HX-webx/internal/store"
 )
 
 func freeAddr(t *testing.T) string {
@@ -36,7 +38,9 @@ func TestServeAnswersHealthAndStopsCleanly(t *testing.T) {
 	addr, dir := freeAddr(t), t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, dir, addr, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() {
+		done <- Serve(ctx, Config{DataDir: dir, Listen: addr}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
 
 	var ready map[string]any
 	deadline := time.Now().Add(5 * time.Second)
@@ -51,7 +55,7 @@ func TestServeAnswersHealthAndStopsCleanly(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if ready["ready"] != true || ready["schema"] != float64(1) || ready["readOnly"] != nil {
+	if ready["ready"] != true || ready["schema"] != float64(store.LatestVersion()) || ready["readOnly"] != nil {
 		t.Fatalf("ready = %v", ready)
 	}
 	if code, body, err := get(addr, "/health/live"); err != nil || code != http.StatusOK || body["live"] != true {
@@ -81,14 +85,14 @@ func TestSecondServeOnTheSameDataDirRefuses(t *testing.T) {
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	addr := freeAddr(t)
-	go Serve(ctx, dir, addr, log)
+	go Serve(ctx, Config{DataDir: dir, Listen: addr}, log)
 	for i := 0; i < 250; i++ {
 		if code, _, _ := get(addr, "/health/ready"); code == http.StatusOK {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := Serve(ctx, dir, freeAddr(t), log); err == nil {
+	if err := Serve(ctx, Config{DataDir: dir, Listen: freeAddr(t)}, log); err == nil {
 		t.Fatal("a second daemon started on a held data dir")
 	}
 }
