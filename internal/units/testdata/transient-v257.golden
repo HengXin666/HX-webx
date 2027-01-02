@@ -1,0 +1,27 @@
+systemd-run
+--user
+--quiet
+--unit=hx-svc-api.service
+--slice=hx-webx-svc.slice
+--description=HX-webx service api
+--property=Type=exec
+--property=KillMode=control-group
+--property=Restart=on-failure
+--property=RestartSec=2s
+--property=RestartSteps=3
+--property=RestartMaxDelaySec=30s
+--property=StartLimitIntervalSec=120s
+--property=StartLimitBurst=6
+--property=TimeoutStartSec=600s
+--property=TimeoutStopSec=1500ms
+--property=RemainAfterExit=yes
+--property=ExecStartPre=:"/bin/bash" "-lc" "make \"x\" && echo $HOME 100%"
+--property=SyslogIdentifier=hx-svc-api
+--setenv=HX_WEBX_SPEC=85c441a1f2765fd0
+--setenv=A=1
+--setenv=PORT=3000
+--working-directory=/srv/api
+--
+/bin/bash
+-lc
+exec ./serve

@@ -1,0 +1,19 @@
+systemd-run
+--user
+--quiet
+--unit=hx-app-mitemite.service
+--slice=hx-webx-app.slice
+--description=HX-webx app HX-MiteMite
+--property=Type=exec
+--property=KillMode=control-group
+--property=Restart=no
+--property=RestartSec=2s
+--property=RestartSteps=6
+--property=RestartMaxDelaySec=300s
+--property=StartLimitIntervalSec=0s
+--property=TimeoutStopSec=15s
+--property=SyslogIdentifier=hx-app-mitemite
+--setenv=HX_WEBX_SPEC=e256701e3f496969
+--setenv=QT_QPA_PLATFORM=wayland
+--
+/opt/HX-MiteMite.AppImage

@@ -19,10 +19,11 @@ import (
 	"github.com/HengXin666/HX-webx/internal/daemon"
 	"github.com/HengXin666/HX-webx/internal/legacy"
 	"github.com/HengXin666/HX-webx/internal/store"
+	"github.com/HengXin666/HX-webx/internal/units"
 )
 
 const usage = `usage:
-  hx-webxd serve  [--data-dir DIR] --listen 127.0.0.1:PORT
+  hx-webxd serve  [--data-dir DIR] --listen 127.0.0.1:PORT [--no-units]
   hx-webxd import --from OLD_DATA_DIR [--data-dir DIR] [--dry-run]
   hx-webxd check  [--data-dir DIR]
 `
@@ -85,16 +86,25 @@ func flags(name string) (*flag.FlagSet, *string) {
 func serve(args []string, stderr io.Writer) error {
 	fs, dataDir := flags("serve")
 	listen := fs.String("listen", "", "address to listen on, such as 127.0.0.1:36100")
+	noUnits := fs.Bool("no-units", false, "serve the store only; adopt, start and watch no systemd units")
 	if err := fs.Parse(args); err != nil {
 		return exitCode(2)
 	}
 	if *listen == "" || *dataDir == "" {
 		return errors.New("serve needs --listen and a data dir")
 	}
+	cfg := daemon.Config{DataDir: *dataDir, Listen: *listen}
+	if !*noUnits {
+		dir, err := units.UserUnitDir()
+		if err != nil {
+			return err
+		}
+		cfg.Units, cfg.UnitDir = units.Systemd{}, dir
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	return daemon.Serve(ctx, *dataDir, *listen, log)
+	return daemon.Serve(ctx, cfg, log)
 }
 
 func importCmd(args []string, stdout io.Writer) error {

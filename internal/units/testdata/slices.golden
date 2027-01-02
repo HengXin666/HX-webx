@@ -1,0 +1,27 @@
+== hx-webx.slice
+# Written by hx-webxd; override values in hx-webx.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx daemon and everything it manages
+
+[Slice]
+CPUWeight=100
+== hx-webx-svc.slice
+# Written by hx-webxd; override values in hx-webx-svc.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx web services
+
+[Slice]
+CPUWeight=80
+MemoryHigh=50%
+MemoryMax=60%
+TasksMax=4096
+== hx-webx-app.slice
+# Written by hx-webxd; override values in hx-webx-app.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx desktop apps
+
+[Slice]
+CPUWeight=100
+MemoryHigh=60%
+MemoryMax=70%
+TasksMax=8192

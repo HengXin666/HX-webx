@@ -16,7 +16,7 @@ type migration struct {
 	sql     string
 }
 
-var migrations = []migration{{version: 1, sql: schemaV1}}
+var migrations = []migration{{version: 1, sql: schemaV1}, {version: 2, sql: schemaV2}}
 
 const schemaV1 = `
 CREATE TABLE services (
@@ -111,6 +111,19 @@ CREATE TABLE events (
 	detail TEXT
 ) STRICT;
 CREATE INDEX events_at ON events(at);
+`
+
+// schemaV2 keeps what the supervisors must remember across a daemon restart: the owner's intent and the circuit breaker
+const schemaV2 = `
+CREATE TABLE unit_state (
+	kind TEXT NOT NULL CHECK (kind IN ('service', 'app')),
+	key TEXT NOT NULL,
+	intent TEXT NOT NULL DEFAULT '' CHECK (intent IN ('', 'run', 'stopped')),
+	unit TEXT NOT NULL,
+	breaker TEXT NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (kind, key)
+) STRICT;
 `
 
 // LatestVersion is the schema this binary writes
