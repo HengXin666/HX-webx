@@ -20,6 +20,7 @@ Node + Express 服务端 (`server/`) + React/Vite 前端面板 (`web/`), 跑在�
 | `internal/` | 守护进程的包: 领域模型 (`service` `group` `app` `notify` `secret` `event`), `store` (SQLite), `legacy` (导入旧 JSON), `daemon` (监听与装配) |
 | `internal/units` | 守护进程里唯一和 systemd --user 说话的包 (驱动, slice 文件); `internal/supervise` 是服务与应用两个看护者 (接管, 启停, 熔断) |
 | `internal/api` | 守护进程的 HTTP: 旧 `/api` 契约, `/proxy` 代填凭据, 面板认证, 脱敏, SSE `/api/stream`; `internal/alert` 是通知路由 (渠道, 规则, 免打扰, 限流) |
+| `internal/hxapp`, `internal/appmgr` | 应用管理: `hxapp.json` 清单, 只读扫描与整理报告, 登记, GitHub 发布更新与回滚, 只进回收站的删除; CLI `hx-webxd app ...`, 见 `docs/HXAPP.md` |
 | `docs/AI-INTEGRATION.md` | 给 AI / 脚本的接入手册 |
 | `docs/UPGRADE.md` | 换版: `scripts/redeploy.sh` 的健康与接管闸门, 回滚, 状态版本 |
 | `.agents/notes/` | 决策记录 (见下) |

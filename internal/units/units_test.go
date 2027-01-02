@@ -128,3 +128,10 @@ func TestSliceFiles(t *testing.T) {
 		t.Fatalf("unchanged files were rewritten: %v %v", wrote, err)
 	}
 }
+
+func TestParseList(t *testing.T) {
+	got := parseList("hx-app-foo.service loaded active running HX-webx app Foo\nhx-tokeid.service loaded failed failed HX Tokei\n\n")
+	if len(got) != 2 || got[0].Unit != "hx-app-foo.service" || got[0].Active != Active || got[1].Active != Failed {
+		t.Fatalf("parseList = %+v", got)
+	}
+}

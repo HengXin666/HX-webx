@@ -16,7 +16,7 @@ type migration struct {
 	sql     string
 }
 
-var migrations = []migration{{version: 1, sql: schemaV1}, {version: 2, sql: schemaV2}}
+var migrations = []migration{{version: 1, sql: schemaV1}, {version: 2, sql: schemaV2}, {version: 3, sql: schemaV3}}
 
 const schemaV1 = `
 CREATE TABLE services (
@@ -123,6 +123,21 @@ CREATE TABLE unit_state (
 	breaker TEXT NOT NULL,
 	updated_at INTEGER NOT NULL,
 	PRIMARY KEY (kind, key)
+) STRICT;
+`
+
+// schemaV3 is the app manager's record per registered app: its manifest, the installed and previous build, and the release cache
+const schemaV3 = `
+CREATE TABLE app_manage (
+	id TEXT PRIMARY KEY,
+	manifest TEXT NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('manifest', 'discovered')),
+	version TEXT NOT NULL DEFAULT '',
+	previous TEXT NOT NULL DEFAULT '',
+	etag TEXT NOT NULL DEFAULT '',
+	release TEXT NOT NULL DEFAULT '',
+	checked_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL
 ) STRICT;
 `
 

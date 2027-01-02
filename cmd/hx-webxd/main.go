@@ -26,6 +26,7 @@ const usage = `usage:
   hx-webxd serve  [--data-dir DIR] [--listen 127.0.0.1:PORT] [--socket PATH] [--no-units]
   hx-webxd import --from OLD_DATA_DIR [--data-dir DIR] [--dry-run]
   hx-webxd check  [--data-dir DIR]
+  hx-webxd app    scan|add|list|check|update|rollback|remove|trash ...   (hx-webxd app for details)
 `
 
 func main() {
@@ -45,6 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = importCmd(args[1:], stdout)
 	case "check":
 		err = check(args[1:], stdout)
+	case "app":
+		err = appCmd(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
