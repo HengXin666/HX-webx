@@ -66,7 +66,7 @@ qt_add_qml_module(hx-webx-client
 target_link_libraries(hx-webx-client PRIVATE hxwebx_core Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 hxui_link(hx-webx-client)
 
-set(HXWEBX_ICON_SIZES 16 32 48 64 128 256)
+set(HXWEBX_ICON_SIZES 16 22 24 32 48 64 128 256 512)
 set(HXWEBX_ICON_FILES)
 foreach(size ${HXWEBX_ICON_SIZES})
     list(APPEND HXWEBX_ICON_FILES assets/icons/hx-webx-${size}.png)

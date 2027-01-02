@@ -4,7 +4,7 @@
         "Category": "System Information",
         "Description": "HX-Webx: HX apps and web services, status and one-click start / stop / restart",
         "Description[zh_CN]": "HX-Webx: HX 应用与 Web 服务的状态, 一键打开 / 起停 / 重启",
-        "Icon": "network-server",
+        "Icon": "hx-webx",
         "Id": "org.hx.webx",
         "License": "MIT",
         "Name": "HX-Webx",
