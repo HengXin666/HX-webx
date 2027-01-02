@@ -77,4 +77,6 @@ type Driver interface {
 	Kill(ctx context.Context, unit, signal string) error
 	ResetFailed(ctx context.Context, unit string) error
 	Journal(ctx context.Context, unit string, lines int) ([]string, error)
+	// Run runs a job to its end; a non-zero exit is a result, not an error
+	Run(ctx context.Context, j Job) (JobResult, error)
 }

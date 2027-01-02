@@ -46,6 +46,8 @@ type Transient struct {
 	TimeoutStop  time.Duration
 	// RemainAfterExit keeps the unit and its cgroup active after a main process that forks into the background exits 0
 	RemainAfterExit bool
+	// SkipPreExec creates the unit without PreExec, for a start whose build already ran; the spec hash still covers PreExec
+	SkipPreExec bool
 }
 
 // restartStepsSince is the first systemd with RestartSteps= and RestartMaxDelaySec=
@@ -91,7 +93,7 @@ func (t Transient) properties(version int) []string {
 	if t.RemainAfterExit {
 		p = append(p, "--property=RemainAfterExit=yes")
 	}
-	if len(t.PreExec) > 0 {
+	if len(t.PreExec) > 0 && !t.SkipPreExec {
 		p = append(p, "--property=ExecStartPre=:"+quoteArgv(t.PreExec))
 	}
 	return append(p, "--property=SyslogIdentifier="+strings.TrimSuffix(t.Unit, ".service"))
@@ -99,6 +101,7 @@ func (t Transient) properties(version int) []string {
 
 // Hash identifies what the unit was created from, version independent
 func (t Transient) Hash() string {
+	t.SkipPreExec = false
 	h := sha256.New()
 	for _, part := range append(append(t.properties(restartStepsSince), t.Exec...), t.Workdir) {
 		h.Write([]byte(part))
@@ -134,4 +137,38 @@ func sortedKeys(m map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// Job is a one-shot command run in its own transient unit, waited for, its output piped back
+type Job struct {
+	Unit    string
+	Slice   string
+	Exec    []string
+	Workdir string
+	Env     map[string]string
+	Timeout time.Duration
+}
+
+// JobResult is how a job ended; Output is its combined output, at most the last jobOutputMax bytes
+type JobResult struct {
+	Code   int
+	Output string
+}
+
+const jobOutputMax = 64 << 10
+
+// Args renders the systemd-run argv that runs the job and waits for it
+func (j Job) Args() []string {
+	args := []string{"systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect", "--unit=" + j.Unit,
+		"--slice=" + j.Slice, "--property=KillMode=control-group"}
+	if j.Timeout > 0 {
+		args = append(args, "--property=RuntimeMaxSec="+seconds(j.Timeout))
+	}
+	for _, k := range sortedKeys(j.Env) {
+		args = append(args, "--setenv="+k+"="+j.Env[k])
+	}
+	if j.Workdir != "" {
+		args = append(args, "--working-directory="+j.Workdir)
+	}
+	return append(append(args, "--"), j.Exec...)
 }

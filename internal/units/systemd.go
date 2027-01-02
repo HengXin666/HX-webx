@@ -130,3 +130,52 @@ func (Systemd) Journal(ctx context.Context, unit string, lines int) ([]string, e
 	}
 	return keep, nil
 }
+
+// Run waits for the job; a context that ends first stops the job's unit, so no build outlives its caller
+func (Systemd) Run(ctx context.Context, j Job) (JobResult, error) {
+	argv := j.Args()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	var out tailBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return JobResult{}, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		stopCtx, cancel := context.WithTimeout(context.Background(), quickTimeout)
+		_, _ = run(stopCtx, quickTimeout, "systemctl", "--user", "stop", "--", j.Unit)
+		cancel()
+		<-done
+		return JobResult{Code: -1, Output: out.String()}, ctx.Err()
+	}
+	res := JobResult{Output: out.String()}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &exit):
+		res.Code = exit.ExitCode()
+		if strings.Contains(res.Output, "Failed to connect to bus") {
+			return res, ErrUnavailable
+		}
+	default:
+		return res, err
+	}
+	return res, nil
+}
+
+// tailBuffer keeps the last jobOutputMax bytes written to it
+type tailBuffer struct{ b []byte }
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if over := len(t.b) - jobOutputMax; over > 0 {
+		t.b = t.b[over:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return string(t.b) }

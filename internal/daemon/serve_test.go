@@ -61,7 +61,7 @@ func TestServeAnswersHealthAndStopsCleanly(t *testing.T) {
 	if code, body, err := get(addr, "/health/live"); err != nil || code != http.StatusOK || body["live"] != true {
 		t.Fatalf("live = %d %v %v", code, body, err)
 	}
-	if res, err := http.Post("http://"+addr+"/health/live", "text/plain", nil); err != nil || res.StatusCode != http.StatusMethodNotAllowed {
+	if res, err := http.Post("http://"+addr+"/health/live", "text/plain", nil); err != nil || res.StatusCode != http.StatusNotFound {
 		t.Fatalf("POST answered %v %v", res, err)
 	}
 
