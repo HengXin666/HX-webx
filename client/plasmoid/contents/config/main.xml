@@ -4,7 +4,7 @@
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
   <kcfgfile name=""/>
   <group name="General">
-    <entry name="baseUrl" type="String"><default>http://127.0.0.1:36000</default></entry>
+    <entry name="baseUrl" type="String"><default>http://127.0.0.1:36100</default></entry>
     <entry name="pinnedOnly" type="Bool"><default>true</default></entry>
     <entry name="startCommand" type="String"><default>systemctl --user start hx-webxd.service</default></entry>
   </group>

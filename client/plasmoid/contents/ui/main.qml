@@ -16,7 +16,7 @@ import org.kde.kirigami as Kirigami
 PlasmoidItem {
     id: root
 
-    readonly property string base: (Plasmoid.configuration.baseUrl || "http://127.0.0.1:36000").replace(/\/+$/, "")
+    readonly property string base: (Plasmoid.configuration.baseUrl || "http://127.0.0.1:36100").replace(/\/+$/, "")
     property bool daemonUp: false
     property bool everAnswered: false
     property string error: ""
