@@ -21,7 +21,8 @@
       "server/src/**",
       "web/src/**",
       "cmd/**",
-      "internal/**"
+      "internal/**",
+      "client/**"
     ],
     "exempt": [
       "**/*.md",
