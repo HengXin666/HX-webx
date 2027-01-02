@@ -1,0 +1,119 @@
+### hx-webx.socket
+# Written by hx-webxd unit-files (install.sh); override values in hx-webx.socket.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx daemon listeners (held while the daemon restarts or upgrades)
+Documentation=https://github.com/HengXin666/HX-webx
+ConditionPathExists=!%S/hx-webx/stopped
+
+[Socket]
+ListenStream=127.0.0.1:36100
+ListenStream=%t/hx-webxd.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+FileDescriptorName=hx-webx
+Service=hx-webxd.service
+
+[Install]
+WantedBy=sockets.target
+### hx-webxd.service
+# Written by hx-webxd unit-files (install.sh); override values in hx-webxd.service.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx daemon
+Documentation=https://github.com/HengXin666/HX-webx
+ConditionPathExists=!%S/hx-webx/stopped
+After=hx-webx.socket
+# Crash backoff: 1s growing to 20s over 4 steps; the 6th start inside 3 minutes gives up and hands over
+StartLimitIntervalSec=180
+StartLimitBurst=6
+OnFailure=hx-webxd-recover.service hx-webxd-safe.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+Sockets=hx-webx.socket
+ExecStart=/home/u/.local/lib/hx-webx/current/hx-webxd serve --data-dir /home/u/.local/share/hx-webx --state-dir %S/hx-webx --listen 127.0.0.1:36100 --socket %t/hx-webxd.sock --web-root /home/u/.local/lib/hx-webx/current/web
+Slice=hx-webx.slice
+Restart=on-failure
+# direct: an automatic restart skips the failed state, so OnFailure= fires only when restarts give up
+RestartMode=direct
+RestartSec=1s
+RestartSteps=4
+RestartMaxDelaySec=20s
+TimeoutStartSec=90s
+TimeoutStopSec=15s
+WatchdogSec=20s
+TimeoutAbortSec=10s
+# The user manager clamps this to its own floor (100 on Arch); it still asks to be killed last
+OOMScoreAdjust=-100
+MemoryHigh=192M
+MemoryMax=256M
+UMask=0077
+
+[Install]
+WantedBy=default.target
+### hx-webxd-safe.service
+# Written by hx-webxd unit-files (install.sh); override values in hx-webxd-safe.service.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx daemon in safe mode (read-only, starts nothing)
+Documentation=https://github.com/HengXin666/HX-webx
+ConditionPathExists=!%S/hx-webx/stopped
+# Takes over the listeners itself: starting the normal daemon or its socket ends safe mode, and the other way round
+Conflicts=hx-webxd.service hx-webx.socket
+After=hx-webxd.service hx-webx.socket
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/home/u/.local/lib/hx-webx/current/hx-webxd serve --data-dir /home/u/.local/share/hx-webx --state-dir %S/hx-webx --listen 127.0.0.1:36100 --socket %t/hx-webxd.sock --web-root /home/u/.local/lib/hx-webx/current/web --safe-mode
+Slice=hx-webx.slice
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=60s
+TimeoutStopSec=15s
+WatchdogSec=20s
+TimeoutAbortSec=10s
+MemoryMax=256M
+UMask=0077
+### hx-webxd-recover.service
+# Written by hx-webxd unit-files (install.sh); override values in hx-webxd-recover.service.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx automatic rollback when the daemon fails soon after an upgrade
+Documentation=https://github.com/HengXin666/HX-webx
+# Runs the version the upgrade replaced; without one there is nothing to roll back to
+ConditionPathExists=/home/u/.local/lib/hx-webx/previous/hx-webxd
+
+[Service]
+Type=oneshot
+ExecStart=/home/u/.local/lib/hx-webx/previous/hx-webxd recover --root /home/u/.local/lib/hx-webx --data-dir /home/u/.local/share/hx-webx --state-dir %S/hx-webx
+Slice=hx-webx.slice
+TimeoutStartSec=180s
+### hx-webx.slice
+# Written by hx-webxd; override values in hx-webx.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx daemon and everything it manages
+
+[Slice]
+CPUWeight=100
+### hx-webx-svc.slice
+# Written by hx-webxd; override values in hx-webx-svc.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx web services
+
+[Slice]
+CPUWeight=80
+MemoryHigh=50%
+MemoryMax=60%
+TasksMax=4096
+### hx-webx-app.slice
+# Written by hx-webxd; override values in hx-webx-app.slice.d/*.conf, this file is rewritten
+[Unit]
+Description=HX-webx desktop apps
+
+[Slice]
+CPUWeight=100
+MemoryHigh=60%
+MemoryMax=70%
+TasksMax=8192

@@ -87,5 +87,7 @@ func tickLoop(ctx context.Context, sup *supervise.Supervisor, log *slog.Logger) 
 		if err := sup.Tick(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("tick", "err", err)
 		}
+		// A tick that returns, even with an error, is not a hang
+		lastTick.Store(time.Now().UnixNano())
 	})
 }

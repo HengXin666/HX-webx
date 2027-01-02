@@ -23,6 +23,8 @@ Node + Express 服务端 (`server/`) + React/Vite 前端面板 (`web/`), 跑在�
 | `internal/hxapp`, `internal/appmgr` | 应用管理: `hxapp.json` 清单, 只读扫描与整理报告, 登记, GitHub 发布更新与回滚, 只进回收站的删除; CLI `hx-webxd app ...` 与 `/api/apps/scan|register|...`, 见 `docs/HXAPP.md` |
 | `internal/webui` | `serve --web-root web/dist`: 托管面板, 非 `/api` `/proxy` 路径回退 index.html, 哈希资源长缓存, 预压缩 |
 | `client/qt/` | Qt6 托盘客户端 `hx-webx-client` (HX-UI-Qt): 关窗藏托盘, 托盘起停固定的服务与应用, 自更新 AppImage, 见 `client/qt/README.md` |
+| `internal/lifecycle` | 守护进程自己的生命周期: 安装布局, unit 文件 (`hx-webxd unit-files`), 退出标记, `upgrade` / `rollback` / `recover`; `internal/sd` 是 sd_notify 与 socket 激活 |
+| `install.sh` | 用户级安装 hx-webxd (CI 产物, 不编译), `--uninstall [--purge]` |
 | `docs/AI-INTEGRATION.md` | 给 AI / 脚本的接入手册 |
 | `docs/UPGRADE.md` | 换版: `scripts/redeploy.sh` 的健康与接管闸门, 回滚, 状态版本 |
 | `.agents/notes/` | 决策记录 (见下) |

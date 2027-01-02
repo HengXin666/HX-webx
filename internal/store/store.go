@@ -146,3 +146,6 @@ func (s *Store) QuickCheck(ctx context.Context) (string, error) {
 	err := s.db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&res)
 	return res, err
 }
+
+// Ping answers once the single connection is free; the watchdog uses it to tell a hung store from a busy one
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

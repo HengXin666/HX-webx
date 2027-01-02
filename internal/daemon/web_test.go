@@ -14,8 +14,14 @@ import (
 
 func TestServeWebRoot(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := Serve(context.Background(), Config{DataDir: t.TempDir(), Listen: freeAddr(t), WebRoot: t.TempDir()}, log); err == nil ||
-		!strings.Contains(err.Error(), "index.html") {
+	// A web root without index.html leaves the console out and still serves the API
+	bare := freeAddr(t)
+	bctx, bcancel := context.WithCancel(context.Background())
+	bdone := make(chan error, 1)
+	go func() { bdone <- Serve(bctx, Config{DataDir: t.TempDir(), Listen: bare, WebRoot: t.TempDir()}, log) }()
+	waitReady(t, bare)
+	bcancel()
+	if err := <-bdone; err != nil {
 		t.Fatalf("a web root without index.html: %v", err)
 	}
 
