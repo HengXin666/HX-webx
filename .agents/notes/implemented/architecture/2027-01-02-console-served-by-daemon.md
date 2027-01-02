@@ -16,7 +16,7 @@ PR 3 (.agents/notes/implemented/architecture/2027-01-02-api-compat-layer.md) 接
    真实文件直接发; 没有扩展名的路径 (或浏览器要 HTML) 回退 `index.html`, 所以深链接, 硬刷新, 前进后退都落在同一个 SPA;
    带扩展名又不存在的路径 (丢了的 chunk) 答 404, 不把 HTML 发给 script 标签。`assets/` 下是 Vite 的内容哈希文件, `Cache-Control: public, max-age=31536000, immutable`;
    其他 (含 `index.html`) `no-cache`, 按 Last-Modified 重验。有 `.br` / `.gz` 同名文件且客户端接受时发预压缩版本 (先 br), 带 `Vary: Accept-Encoding`。
-   目录用 `os.Root` 打开, 符号链接逃不出根; 启动时没有 `index.html` 直接报错退出。面板本身不受认证保护 (它自己有登录页), 它调的 `/api` 照旧受保护。空参数不托管面板
+   目录用 `os.Root` 打开, 符号链接逃不出根; 启动时没有 `index.html` 就记一条警告, 不托管面板, API 照常 (unit 总是传 `--web-root <current>/web`, 只带二进制的发布若因此退出, 正常和安全模式会一起崩溃循环; 见 .agents/notes/implemented/architecture/2027-01-02-daemon-lifecycle.md)。面板本身不受认证保护 (它自己有登录页), 它调的 `/api` 照旧受保护。空参数不托管面板
 2. **面板只改 API 变了的地方**:
    - `/api/apps` 的新形状在数据层换成瓦片要画的视图 (`web/src/data/appsWire.ts`), 状态直接取 unit 的 ActiveState; 守护进程不发应用图标, 瓦片画类型图标
    - 提醒页和导航项删掉, 旧的 `/reminders*` 地址改写到 设置 / 关于, 那里一行写着 "已移到 HX-Island"

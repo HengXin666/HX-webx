@@ -19,6 +19,8 @@ import (
 	"github.com/HengXin666/HX-webx/internal/appmgr"
 	"github.com/HengXin666/HX-webx/internal/daemon"
 	"github.com/HengXin666/HX-webx/internal/legacy"
+	"github.com/HengXin666/HX-webx/internal/lifecycle"
+	"github.com/HengXin666/HX-webx/internal/sd"
 	"github.com/HengXin666/HX-webx/internal/store"
 	"github.com/HengXin666/HX-webx/internal/units"
 )
@@ -28,7 +30,15 @@ const usage = `usage:
   hx-webxd import --from OLD_DATA_DIR [--data-dir DIR] [--dry-run]
   hx-webxd check  [--data-dir DIR]
   hx-webxd app    scan|add|list|check|update|rollback|remove|trash ...   (hx-webxd app for details)
+  hx-webxd version
+  hx-webxd upgrade --from FILE|URL [--sha256 HEX] [--ready-timeout 60s] [--probation 30s]
+  hx-webxd rollback [--restore-db]
+  hx-webxd quit | start
+  hx-webxd unit-files --root DIR [--data-dir DIR] [--listen 127.0.0.1:PORT] [--out DIR]
 `
+
+// version is set at build time: -ldflags "-X main.version=<tag>"
+var version = "dev"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -49,6 +59,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = check(args[1:], stdout)
 	case "app":
 		err = appCmd(args[1:], stdout, stderr)
+	case "version":
+		fmt.Fprintln(stdout, version)
+	case "upgrade", "rollback", "recover", "quit", "start", "unit-files":
+		err = lifecycleCmd(args[0], args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -113,20 +127,33 @@ func serve(args []string, stderr io.Writer) error {
 	socket := fs.String("socket", defSocket, "Unix socket path; empty for none")
 	noUnits := fs.Bool("no-units", false, "serve the store only; adopt, start and watch no systemd units")
 	webRoot := fs.String("web-root", "", "built console to serve (web/dist); empty serves none")
+	stateDir := fs.String("state-dir", xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")), "quit marker and lifecycle spool")
+	safeMode := fs.Bool("safe-mode", false, "read-only API and panel; manage, start and redeploy nothing")
 	if err := fs.Parse(args); err != nil {
 		return exitCode(2)
 	}
-	if (*listen == "" && *socket == "") || *dataDir == "" {
+	if (*listen == "" && *socket == "" && os.Getenv("LISTEN_FDS") == "") || *dataDir == "" {
 		return errors.New("serve needs --listen or --socket, and a data dir")
+	}
+	inherited, err := sd.Listeners()
+	if err != nil {
+		return err
 	}
 	cfg := daemon.Config{
 		DataDir: *dataDir, Listen: *listen, Socket: *socket,
 		AuthOff:     os.Getenv("HX_WEBX_AUTH") == "off",
 		KillEnabled: os.Getenv("KILL_ENABLED") != "false",
 		WebRoot:     *webRoot,
+		Version:     version, SafeMode: *safeMode,
 	}
 	if mc, err := appmgr.ConfigFromEnv(); err == nil {
 		cfg.AppMgr = &mc
+	}
+	for _, l := range inherited {
+		cfg.Inherited = append(cfg.Inherited, l.Listener)
+	}
+	if *stateDir != "" {
+		cfg.Lifecycle = &lifecycle.Paths{DataDir: *dataDir, StateDir: *stateDir}
 	}
 	if conf := xdgDir("XDG_CONFIG_HOME", ".config"); conf != "" {
 		cfg.Tokens.AgentToken = filepath.Join(conf, "agent-token")

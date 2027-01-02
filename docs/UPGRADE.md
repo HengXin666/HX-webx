@@ -6,12 +6,18 @@
 
 ## 产物
 
+- hx-webxd (取代容器的守护进程, #47): `.github/workflows/release.yml` 在 `v*` tag 上构建 `hx-webxd-linux-{amd64,arm64}`, 各带 `.sha256`, 加 `SHA256SUMS` 和 `install.sh`, 发 GitHub Release
+
 - Docker 镜像 `ghcr.io/hengxin666/hx-webx:<完整 git sha>` (服务端 + 面板), 只由 CI 构建: `.github/workflows/gates.yml` 的 `image` 作业,
   在类型检查, 单测, 真 systemd --user 测试, 假 docker 闸门测试 (job `gates`) 都过了之后构建; main 上的提交推送, PR 只构建不推。
   镜像带 `org.opencontainers.image.revision=<sha>`, `/api/info` 的 `build.commit` 也是它; 另有 `:main` 指向最新一个
 - HX-UI 用 workflow 里 `HX_UI_VERSION` 锁定的 Release tgz; 主人机器上不编译任何东西 (契约第 8 条)
 
 ## 安装位置
+
+- hx-webxd: `install.sh --version <tag>` (或 `--from <文件|URL>`) 装进 `~/.local/lib/hx-webx/versions/<版本>/`, `current` / `previous` 软链, unit 在 `$XDG_CONFIG_HOME/systemd/user`
+  (`hx-webx.socket`, `hx-webxd.service`, `hx-webxd-safe.service`, `hx-webxd-recover.service`)。换版: `hx-webxd upgrade --from <文件|URL> [--sha256 X]`; 上一版由 `previous` 指着, 只留这两个版本。
+  设计见 `.agents/notes/implemented/architecture/2027-01-02-daemon-lifecycle.md`
 
 - 容器 `hx-webx` (compose 项目名固定为 `hx-webx`), 本地镜像 tag:
   - `hx-webx:<短 sha>`: 本次从 GHCR 拉下来的镜像
@@ -28,6 +34,10 @@
 - 日志: `~/.local/state/hx-webx/redeploy.log`; 和 `guard.sh` 共用 `redeploy.lock`, 换版时守护不插手
 
 ## 状态与版本
+
+hx-webxd: 库 `$XDG_DATA_HOME/hx-webx/hx-webxd.db`, 版本在 `schema_version` 表; 迁移前快照 `snapshots/hx-webxd-*.db`, 换版前快照 `snapshots/pre-upgrade-*.db` (各留 3 份);
+换版记录 `$XDG_STATE_HOME/hx-webx/upgrade.json` (`{"schema": 1, ...}`), 库比二进制新时只读运行。以下是旧容器的状态文件:
+
 
 数据都在卷 `hx-webx_hx-webx-data` (容器内 `/data`), 换镜像不动卷。
 
@@ -48,6 +58,9 @@
 
 ## 回滚
 
+- hx-webxd 自动: 新版本 `--ready-timeout` (默认 60s) 内没报就绪, 或 `--probation` (默认 30s) 内崩溃重启, 换版器切回 `previous`; 切换后 15 分钟内守护进程放弃重启时 `hx-webxd-recover.service` 同样回滚。
+  新版本动过 schema 时, 旧版守护进程在开库前用换版前快照恢复。手动: `hx-webxd rollback [--restore-db]`
+
 - 自动: 新镜像 `HX_WEBX_HEALTH_TIMEOUT` 内答不了 `/healthz`, 或 `HX_WEBX_ADOPT_TIMEOUT` 内没认领切换前仍在跑的全部 unit
   (claims 没 ready, systemd --user 不可达, 或缺了某个 unit), 就切回 `hx-webx:previous`, `:latest` 也指回它, 脚本退出码 1, 日志写明缺了哪些 unit
 - 闸门关闭的情况 (日志有 `adoption gate off`): 没有 token (`~/.hxwebx/agent-token`), 宿主没有 python3, 或切换前旧 webx 本来就不健康; 这时只看 `/healthz`
@@ -56,6 +69,8 @@
 - 上一版也起不来时退出码 2, `guard.sh` 继续按 `:latest` 重试; 被管程序不受影响
 
 ## 会话
+
+- hx-webxd 换版和回滚只重启 `hx-webxd.service`, 监听 fd 一直由 `hx-webx.socket` 持有, 新连接排队不被拒 (VM 实测换版期间 8305 个请求 0 失败); 进行中的请求有 5s 排空, SSE `/api/stream` 会断一次, EventSource 自动重连。被管的 unit 不动
 
 - 重建容器会断掉经 `/proxy/<name>/*` 代理的连接和 WebSocket, 以及面板自己的请求 (容器是 `network_mode: host`, 换版期间端口 36000 有几秒没人监听; 没有排空, 契约第 6 条缺口)。
   客户端恢复: 面板页面轮询, 自动重连; 被代理的页面刷新或由客户端自己重连。2026-12-28 断 hxoa 的事故就是这一条, 换版前先确认没有正在经代理的长连接

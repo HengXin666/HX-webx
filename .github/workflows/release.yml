@@ -1,0 +1,53 @@
+name: release
+
+# hx-webxd release binaries: a v* tag builds linux amd64 and arm64 with their SHA-256 and publishes a GitHub Release.
+# install.sh and hx-webxd upgrade download these; nothing is built on the owner's machine (upgrade contract rule 8)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.sha) }}
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" -o "dist/hx-webxd-linux-$arch" ./cmd/hx-webxd
+            (cd dist && sha256sum "hx-webxd-linux-$arch" > "hx-webxd-linux-$arch.sha256")
+          done
+          cp install.sh dist/install.sh
+          (cd dist && sha256sum hx-webxd-linux-amd64 hx-webxd-linux-arm64 install.sh > SHA256SUMS)
+          echo "$VERSION" > dist/VERSION
+          ./dist/hx-webxd-linux-amd64 version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hx-webxd-${{ github.sha }}
+          path: dist/
+
+      - name: GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "hx-webxd $GITHUB_REF_NAME" --notes "Install: install.sh --version $GITHUB_REF_NAME; upgrade: hx-webxd upgrade --from <url of hx-webxd-linux-ARCH>" --verify-tag

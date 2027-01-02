@@ -46,6 +46,8 @@ type Config struct {
 	Listen      []string
 	Log         *slog.Logger
 	Now         func() time.Time
+	// Daemon answers /api/daemon; nil when the daemon's lifecycle is not wired
+	Daemon *DaemonInfo
 }
 
 // Server answers /api, /proxy and the login endpoints
@@ -114,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	s.credentialRoutes(mux)
 	s.notifyRoutes(mux)
 	s.opsRoutes(mux)
+	s.daemonRoutes(mux)
 	mux.HandleFunc("GET /api/snapshot", s.snapshot)
 	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.Handle("/proxy/{name}/", http.HandlerFunc(s.proxy))
