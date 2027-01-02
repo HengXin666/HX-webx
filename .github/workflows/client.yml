@@ -1,5 +1,6 @@
 # Desktop client (client/qt): unit tests on PRs that touch it; on a client-v<version> tag (version = project(VERSION)
-# in client/qt/CMakeLists.txt) also the x86_64 AppImage and a GitHub Release. The release is never marked latest: the
+# in client/qt/CMakeLists.txt) also the x86_64 AppImage and a GitHub Release. workflow_dispatch is a dry run: it builds,
+# smoke-tests and uploads the AppImage as a workflow artifact but publishes no release (only a pushed tag does). The release is never marked latest: the
 # client's updater lists releases and picks the newest client-v* itself.
 # See .agents/notes/implemented/feature/2027-01-02-qt-tray-client.md
 name: client
@@ -104,6 +105,7 @@ jobs:
             dist/HX-Webx-*.AppImage
             dist/SHA256SUMS
       - name: Publish release client-v${{ env.VERSION }}
+        if: startsWith(github.ref, 'refs/tags/client-v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: client-v${{ env.VERSION }}
