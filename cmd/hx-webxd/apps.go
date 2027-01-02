@@ -208,7 +208,7 @@ func openManager(ctx context.Context, dataDir string, write, noUnits bool) (*app
 	if write {
 		lock, err := store.Acquire(dataDir)
 		if errors.Is(err, store.ErrLocked) {
-			return nil, nil, fmt.Errorf("%w; the running daemon owns writes to %s", err, dataDir)
+			return nil, nil, fmt.Errorf("%w; the running daemon owns writes to %s: ask it instead (POST /api/apps/register, /api/apps/{id}/check|update|rollback, /api/apps/trash, DELETE /api/apps/{id})", err, dataDir)
 		}
 		if err != nil {
 			return nil, nil, err

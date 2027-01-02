@@ -1,5 +1,6 @@
 // Turns one /api/snapshot body into the core store keys; groups are aggregated here the way the server's buildGroupView does
 import { serviceDirectUrl } from '../directUrl';
+import { cpuPercent } from '../domain/cpu';
 import type { Snapshot, SnapshotGroup } from '../platformTypes';
 import type { GroupMemberView, ServiceGroupView, ServiceView } from '../types';
 
@@ -43,9 +44,11 @@ function groupView(g: SnapshotGroup, byName: Map<string, ServiceView>): ServiceG
 }
 
 export function coreValues(s: Snapshot): Record<CoreKey, unknown> {
-  const byName = new Map(s.services.map((x) => [x.name, x]));
+  const at = Date.now();
+  const services = s.services.map((x) => ({ ...x, run: { ...x.run, cpuPercent: cpuPercent(`svc:${x.name}`, x.run.cpuNanos, at) } }));
+  const byName = new Map(services.map((x) => [x.name, x]));
   return {
-    services: s.services,
+    services,
     groups: s.groups.map((g) => groupView(g, byName)),
     info: s.server,
     watchdog: s.watchdog,

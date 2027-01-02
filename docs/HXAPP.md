@@ -85,4 +85,19 @@ hx-webxd app trash PATH...              把 scan 标 * 的文件移进 ~/.local/
   改名成资产名, 一次 rename 切软链; 被替换的版本移进 `$APPS_DIR/.old`, 供 `rollback`; `.old` 不自动清理, 超过 3 个时 scan 报旧版本
 - 只有 `--restart` 且应用的 unit 正在跑时才重启它; 停着的应用不会被更新拉起
 - GitHub API 带 ETag, 没变时是 304, 不耗配额; 不需要令牌, 有 `HX_WEBX_GITHUB_TOKEN` (或 `GITHUB_TOKEN`) 时带上; 限流时报何时恢复
-- 守护进程在跑时它独占数据目录的写锁, 写命令 (add, update, rollback, remove) 会被拒绝, 改用它的 API; scan 和 list 只读, 照常可用
+- 守护进程在跑时它独占数据目录的写锁, 写命令 (add, update, rollback, remove) 会被拒绝, 改用它的 API (下一节); scan 和 list 只读, 照常可用
+
+## 守护进程的 API
+
+面板的 启动器 → 整理与更新 用的也是这几条; 回包是 `{ ok, data }`, `data` 与 CLI 的 `--json` 相同
+
+```
+GET    /api/apps/scan                                  候选与整理报告
+POST   /api/apps/register      {key, id?, repo?, asset?, sums?}   等同 app add --from
+POST   /api/apps/<id>/check
+POST   /api/apps/<id>/update   {force?, restart?}
+POST   /api/apps/<id>/rollback {restart?}
+POST   /api/apps/trash         {paths: [...]}          只收 scan 报告里可移走的文件
+DELETE /api/apps/<id>                                  等同 app remove, 在跑时 409
+GET    /api/apps                                       每个应用带 managed {version, latest, source, previous, updatable}
+```

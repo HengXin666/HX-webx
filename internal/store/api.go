@@ -70,10 +70,6 @@ func (s *Store) DeleteGroup(ctx context.Context, name service.Name) (bool, error
 	return s.deleteOne(ctx, `DELETE FROM groups WHERE name = ?`, name)
 }
 
-func (s *Store) DeleteApp(ctx context.Context, id string) (bool, error) {
-	return s.deleteOne(ctx, `DELETE FROM apps WHERE id = ?`, id)
-}
-
 func (s *Store) DeleteCredential(ctx context.Context, name string) (bool, error) {
 	return s.deleteOne(ctx, `DELETE FROM credentials WHERE service = ?`, name)
 }

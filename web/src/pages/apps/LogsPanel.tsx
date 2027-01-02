@@ -49,7 +49,7 @@ export function LogsPanel({ app, onClose }: { app: AppView; onClose: () => void 
         <AppIcon app={app} size="sm" />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{app.title}</div>
-          <div className="truncate font-mono text-[11px] text-muted-foreground">{(logs.data?.units ?? app.units).join(' ') || '—'}</div>
+          <div className="truncate font-mono text-[11px] text-muted-foreground">{logs.data?.unit ?? (app.units.join(' ') || '—')}</div>
         </div>
         <StatusBadge view={appStateView(app)} live={app.state === 'running'} />
         <Button variant="ghost" size="icon-sm" aria-label="关闭日志 (Esc)" onClick={onClose}>

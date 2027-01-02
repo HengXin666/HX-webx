@@ -27,9 +27,6 @@ export type Route =
   | { page: 'events' }
   | { page: 'notifications'; tab: NotifyTab }
   | { page: 'notify-channel'; id: string }
-  | { page: 'reminders' }
-  | { page: 'reminder-new' }
-  | { page: 'reminder-edit'; id: string }
   | { page: 'settings'; section: SettingsSection };
 
 export type Page = Route['page'];
@@ -93,11 +90,9 @@ export function parsePath(pathname: string): Parsed {
     }
     case 'autostart':
       return { route: { page: 'services' }, canonical: false };
+    // Reminders moved to HX-Island; an old bookmark lands on the line that says so
     case 'reminders':
-      if (b === undefined) return exact({ page: 'reminders' }, 1);
-      if (b === 'new') return exact({ page: 'reminder-new' }, 2);
-      if (c === 'edit') return exact({ page: 'reminder-edit', id: b }, 3);
-      return { route: { page: 'reminders' }, canonical: false };
+      return { route: { page: 'settings', section: 'about' }, canonical: false };
     case 'settings': {
       const section = oneOf(SETTINGS_SECTIONS, b);
       return { route: { page: 'settings', section: section ?? 'general' }, canonical: section !== undefined && segs.length === 2 };
@@ -137,12 +132,6 @@ export function pathOf(route: Route): string {
       return `/notifications/${route.tab}`;
     case 'notify-channel':
       return `/notifications/channels/${enc(route.id)}`;
-    case 'reminders':
-      return '/reminders';
-    case 'reminder-new':
-      return '/reminders/new';
-    case 'reminder-edit':
-      return `/reminders/${enc(route.id)}/edit`;
     case 'settings':
       return `/settings/${route.section}`;
   }

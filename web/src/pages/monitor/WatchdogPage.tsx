@@ -11,37 +11,44 @@ import { Search } from 'lucide-react';
 import { quiet, runWatchdog, setPinned } from '../../data/actions';
 import { CORE_PERIOD, useCore } from '../../data/hooks';
 import { useResource } from '../../data/store';
-import { fmtClock, fmtTime } from '../../domain/format';
+import { fmtClock } from '../../domain/format';
 import { href, serviceHref } from '../../route';
 import { Link, navigate, useQuery } from '../../router';
-import type { OpsWatchdogItem, OpsWatchdogResponse, ServiceView } from '../../types';
+import type { OpsWatchdogResponse, ServiceView, UnitStatus } from '../../types';
 import { EmptyState, Hint, LinkButton, Loading, PageHeader, Section } from '../../ui/kit';
 
-function rank(i: OpsWatchdogItem): number {
-  if (i.disabledAt) return 0;
-  if (i.circuitOpenUntil && i.circuitOpenUntil > Date.now()) return 1;
-  return i.crashCountInWindow > 0 ? 2 : 3;
+const rowId = (i: UnitStatus) => `${i.kind}:${i.key}`;
+const untilMs = (i: UnitStatus) => (i.breaker.until ? Date.parse(i.breaker.until) : 0);
+const rowHref = (i: UnitStatus) => (i.kind === 'service' ? serviceHref(i.key) : href({ page: 'apps' }, { log: i.key }));
+
+function rank(i: UnitStatus): number {
+  if (i.breaker.phase === 'disabled') return 0;
+  if (i.breaker.phase === 'cooling') return 1;
+  if (i.active === 'failed') return 2;
+  return (i.breaker.crashes?.length ?? 0) > 0 ? 3 : 4;
 }
 
-function StateCell({ item, svc }: { item: OpsWatchdogItem; svc?: ServiceView }) {
-  if (item.disabledAt) {
+function StateCell({ item, svc }: { item: UnitStatus; svc?: ServiceView }) {
+  if (item.breaker.phase === 'disabled') {
     return (
-      <Hint text={item.disabledReason ?? '连续熔断后被自动停用'}>
-        <Badge variant="outline" dot="destructive">已停用 · {fmtTime(item.disabledAt)}</Badge>
+      <Hint text="连续熔断后被自动停用; 手动启动一次会重新打开看护">
+        <Badge variant="outline" dot="destructive">已停用</Badge>
       </Hint>
     );
   }
-  if (item.circuitOpenUntil && item.circuitOpenUntil > Date.now()) {
-    return <Badge variant="outline" dot="warning">熔断中 · {Math.ceil((item.circuitOpenUntil - Date.now()) / 1000)}s 后重试</Badge>;
+  if (item.breaker.phase === 'cooling') {
+    const left = Math.max(0, Math.ceil((untilMs(item) - Date.now()) / 1000));
+    return <Badge variant="outline" dot="warning">熔断中 · {left}s 后重试</Badge>;
   }
   const note = svc?.run.respawn?.note;
   if (note) return <span className="block max-w-72 truncate text-xs text-muted-foreground" title={note}>{note}</span>;
+  if (item.active === 'failed') return <Badge variant="outline" dot="destructive">unit 失败 · 退出码 {item.exitStatus}</Badge>;
   return <Badge variant="outline" dot="success">正常</Badge>;
 }
 
 export function WatchdogPage() {
   const { services } = useCore();
-  // Per-service watchdog rows are not in the snapshot; they are read only while this page is open
+  // Per-unit rows are not in the snapshot; they are read only while this page is open
   const full = useResource<OpsWatchdogResponse>('watchdogFull', CORE_PERIOD);
   const ops = full.data;
   const loading = full.loading;
@@ -49,59 +56,70 @@ export function WatchdogPage() {
   const q = (query.get('q') ?? '').trim().toLowerCase();
   const byName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const rows = useMemo(
-    () => [...(ops?.items ?? [])].filter((i) => !q || i.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)),
+    () => [...(ops?.items ?? [])].filter((i) => !q || i.key.toLowerCase().includes(q) || i.unit.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key)),
     [ops, q],
   );
-  const columns = useMemo<ColumnDef<OpsWatchdogItem>[]>(
+  const columns = useMemo<ColumnDef<UnitStatus>[]>(
     () => [
       {
         id: 'name',
-        header: '服务',
+        header: '名称',
         enableSorting: false,
         cell: ({ row: { original: i } }) => (
           <span className="flex flex-wrap items-center gap-1.5">
-            <Link to={serviceHref(i.name)} className="font-mono font-medium hover:text-brand hover:underline" onClick={(e) => e.stopPropagation()}>
-              {i.name}
+            <Link to={rowHref(i)} className="font-mono font-medium hover:text-brand hover:underline" onClick={(e) => e.stopPropagation()}>
+              {i.key}
             </Link>
-            {!i.managed && <Badge variant="secondary">未托管</Badge>}
-            {i.managed && !i.configurable && <Badge variant="outline" dot="warning">未配启动命令</Badge>}
+            <Badge variant="secondary">{i.kind === 'service' ? '服务' : '应用'}</Badge>
+            {i.stale && <Badge variant="outline" dot="warning">待重启</Badge>}
           </span>
         ),
       },
+      { id: 'unit', header: 'unit', enableSorting: false, cell: ({ row: { original: i } }) => <span className="font-mono text-xs text-muted-foreground">{i.unit} · {i.active}/{i.sub}</span> },
       {
         id: 'pinned',
         header: '常驻',
         enableSorting: false,
-        cell: ({ row: { original: i } }) => (
-          <span onClick={(e) => e.stopPropagation()}>
-            <Switch size="sm" checked={byName.get(i.name)?.pinned === true} onCheckedChange={(v) => quiet(setPinned(i.name, v))} aria-label={`${i.name} 常驻`} />
-          </span>
-        ),
+        cell: ({ row: { original: i } }) =>
+          i.kind === 'service' ? (
+            <span onClick={(e) => e.stopPropagation()}>
+              <Switch size="sm" checked={byName.get(i.key)?.pinned === true} onCheckedChange={(v) => quiet(setPinned(i.key, v))} aria-label={`${i.key} 常驻`} />
+            </span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       },
-      { id: 'crash', header: '窗口内崩溃', enableSorting: false, cell: ({ row: { original: i } }) => <span className={i.crashCountInWindow > 0 ? 'font-semibold text-warning tabular-nums' : 'tabular-nums'}>{i.crashCountInWindow}</span> },
+      {
+        id: 'crash',
+        header: '窗口内崩溃',
+        enableSorting: false,
+        cell: ({ row: { original: i } }) => {
+          const n = i.breaker.crashes?.length ?? 0;
+          return <span className={n > 0 ? 'font-semibold text-warning tabular-nums' : 'tabular-nums'}>{n}</span>;
+        },
+      },
       {
         id: 'restarts',
-        header: '累计重启',
+        header: 'systemd 重启',
         enableSorting: false,
         cell: ({ row: { original: i } }) => (
           <span className="tabular-nums">
-            {i.autoRestarts}
-            {i.lastRestartAt && <span className="text-xs text-muted-foreground"> · {fmtClock(i.lastRestartAt)}</span>}
+            {i.nRestarts}
+            {i.since && i.active === 'active' && <span className="text-xs text-muted-foreground"> · 自 {fmtClock(Date.parse(i.since))}</span>}
           </span>
         ),
       },
-      { id: 'state', header: '状态', enableSorting: false, cell: ({ row: { original: i } }) => <StateCell item={i} svc={byName.get(i.name)} /> },
+      { id: 'state', header: '状态', enableSorting: false, cell: ({ row: { original: i } }) => <StateCell item={i} svc={i.kind === 'service' ? byName.get(i.key) : undefined} /> },
     ],
     [byName],
   );
 
   if (loading) return <Loading rows={4} />;
-  const s = ops?.stats;
   return (
     <>
       <PageHeader
         title="看护"
-        description={`每 ${Math.round((ops?.intervalMs ?? 5000) / 1000)}s 巡检: 异常退出自动重启; 1 分钟连崩 3 次熔断, 接连熔断则停用看护. 手动停止的服务不会被回拉`}
+        description={`systemd 负责崩溃重启, 守护进程每 ${Math.round((ops?.intervalMs ?? 2000) / 1000)}s 数一次崩溃: 1 分钟连崩 3 次熔断, 接连熔断则停用看护 (常驻的一直退避重试). 手动停止的不会被回拉`}
         actions={
           <>
             <LinkButton to={href({ page: 'notifications', tab: 'channels' })} size="sm" variant="ghost">
@@ -115,29 +133,27 @@ export function WatchdogPage() {
       />
       {ops && !ops.enabled && (
         <Alert variant="warning">
-          <AlertDescription>崩溃看护已被环境变量关闭 (HX_WEBX_WATCHDOG=false), 此页只读, 不会自动重启任何服务</AlertDescription>
+          <AlertDescription>systemd --user 不可用, 守护进程不管理任何 unit; 此页只读</AlertDescription>
         </Alert>
       )}
-      <div className="grid grid-cols-3 gap-3 lg:grid-cols-6">
-        <Stat label="纳入看护" value={s?.watched ?? 0} />
-        <Stat label="看护已开" value={s?.armed ?? 0} color="var(--success)" />
-        <Stat label="窗口内有崩溃" value={s?.restarting ?? 0} color="var(--warning)" />
-        <Stat label="熔断冷却中" value={s?.circuitOpen ?? 0} color="var(--warning)" />
-        <Stat label="看护已停用" value={s?.disabled ?? 0} color="var(--destructive)" />
-        <Stat label="累计自动重启" value={s?.totalAutoRestarts ?? 0} color="var(--chart-2)" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="纳入看护的服务" value={ops?.watched ?? 0} />
+        <Stat label="熔断冷却中" value={ops?.circuitOpen ?? 0} color="var(--warning)" />
+        <Stat label="看护已停用" value={ops?.disabled ?? 0} color="var(--destructive)" />
+        <Stat label="systemd 累计重启" value={ops?.autoRestarts ?? 0} color="var(--chart-2)" />
       </div>
       <Section
-        title="逐服务"
-        description="只有面板启动过的服务会被看护"
+        title="逐个 unit"
+        description="守护进程启动过或接管的服务和应用, 每个一个 systemd --user unit"
         flush
-        action={<Input size="sm" className="w-48" leading={<Search />} value={query.get('q') ?? ''} onChange={(e) => setQuery({ q: e.target.value }, { replace: true })} placeholder="服务名" />}
+        action={<Input size="sm" className="w-48" leading={<Search />} value={query.get('q') ?? ''} onChange={(e) => setQuery({ q: e.target.value }, { replace: true })} placeholder="名称或 unit" />}
       >
         {rows.length === 0 ? (
           <div className="px-4">
-            <EmptyState compact title={q ? '没有匹配的服务' : '还没有注册任何服务'} />
+            <EmptyState compact title={q ? '没有匹配的 unit' : '守护进程还没有管理任何 unit'} />
           </div>
         ) : (
-          <DataTable data={rows} columns={columns} getRowId={(i) => i.name} density="compact" pageSize={200} onRowClick={(i) => navigate(serviceHref(i.name))} aria-label="崩溃看护" />
+          <DataTable data={rows} columns={columns} getRowId={rowId} density="compact" pageSize={200} onRowClick={(i) => navigate(rowHref(i))} aria-label="崩溃看护" />
         )}
       </Section>
     </>

@@ -97,7 +97,8 @@ func (s *Store) ManagedApps(ctx context.Context) ([]Managed, error) {
 	return out, rows.Err()
 }
 
-// UnregisterApp drops the declaration, the manager's row and the supervisor's record; files on disk are not touched
+// UnregisterApp drops the declaration, the manager's row and the supervisor's record; files on disk are not touched.
+// It is the only way an app leaves the store: DELETE /api/apps/{id} and `hx-webxd app remove` both end here
 func (s *Store) UnregisterApp(ctx context.Context, id app.ID) error {
 	if s.ReadOnly != "" {
 		return fmt.Errorf("%w: %s", ErrReadOnly, s.ReadOnly)

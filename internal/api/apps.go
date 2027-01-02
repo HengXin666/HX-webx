@@ -31,7 +31,8 @@ func appWire(a app.App) map[string]any {
 func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/apps", s.handle(func(r *http.Request) (any, error) {
 		views, err := s.appViews(r.Context())
-		return map[string]any{"apps": views, "units": s.Apps != nil}, err
+		return map[string]any{"apps": views, "units": s.Apps != nil, "unitsReason": s.UnitsReason, "manager": s.AppMgr != nil,
+			"managerReason": s.AppMgrReason}, err
 	}))
 	mux.HandleFunc("GET /api/apps/{id}", s.handle(func(r *http.Request) (any, error) {
 		views, err := s.appViews(r.Context())
@@ -103,9 +104,13 @@ func (s *Server) appViews(ctx context.Context) ([]map[string]any, error) {
 			statuses[st.Key] = st
 		}
 	}
+	managed := s.managedByID(ctx)
 	out := make([]map[string]any, 0, len(apps))
 	for _, a := range apps {
 		v := appWire(a)
+		if m, ok := managed[a.ID]; ok {
+			v["managed"] = m
+		}
 		if st, ok := statuses[string(a.ID)]; ok {
 			v["status"] = st
 			v["running"] = st.Active == "active" || st.Active == "activating" || st.Active == "reloading"
@@ -187,7 +192,7 @@ func (s *Server) deleteApp(r *http.Request) (any, error) {
 			}
 		}
 	}
-	if _, err := s.st.DeleteApp(ctx, string(a.ID)); err != nil {
+	if err := s.st.UnregisterApp(ctx, a.ID); err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": a.ID}, s.Reload(ctx)

@@ -12,10 +12,8 @@ const STATE: Record<AppState, { text: string; tone: Tone }> = {
 };
 
 const ORIGIN: Record<Origin, string> = {
-  launcher: '由启动器托管',
+  launcher: '由守护进程的 transient unit 托管',
   unit: '由已装的 systemd 单元托管',
-  menu: '从开始菜单启动, 启动器只观察',
-  legacy: '旧版面板启动, 下次重启后由启动器托管',
 };
 
 export function appStateView(app: AppView): StateView {

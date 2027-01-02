@@ -62,15 +62,14 @@ export interface SnapshotServer {
   groupCount: number;
 }
 
+// Counts over the service supervisor; autoRestarts sums systemd's NRestarts
 export interface WatchdogSummary {
   enabled: boolean;
   intervalMs: number;
   watched: number;
-  armed: number;
-  restarting: number;
   circuitOpen: number;
   disabled: number;
-  totalAutoRestarts: number;
+  autoRestarts: number;
 }
 
 export interface NotifySummary {

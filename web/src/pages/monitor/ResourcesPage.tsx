@@ -1,124 +1,129 @@
-// Host and per-service resources; ?sort orders the table, a row opens that service's resources tab. Loaded lazily with the chart code
+// Per-unit resources as systemd accounts them (memory, CPU time, tasks of each service's and app's cgroup); ?sort orders the
+// table, a row opens that service's resources tab or the app's logs. CPU share is derived from two readings in the panel
 import { useMemo } from 'react';
-import { AreaTrend, DataTable, type ColumnDef } from '@hx/ui/data';
-import { Stat } from '../../ui/Stat';
+import { DataTable, type ColumnDef } from '@hx/ui/data';
 import { Alert, AlertDescription } from '@hx/ui/ui/alert';
 import { Badge } from '@hx/ui/ui/badge';
-import { Item, ItemContent, ItemGroup, ItemMeta, ItemTitle, ItemTrigger } from '@hx/ui/ui/item';
-import { Progress } from '@hx/ui/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hx/ui/ui/select';
-import { StatefulButton } from '@hx/ui/interactions';
-import { cn } from '@hx/ui/utils';
-import { Activity, Cpu, Gauge, MemoryStick } from 'lucide-react';
-import { resetResources, sampleResources } from '../../data/actions';
+import { Activity, Cpu, ListTree, MemoryStick } from 'lucide-react';
+import type { AppsSnapshot } from '../../appTypes';
+import { CORE_PERIOD, useCore } from '../../data/hooks';
 import { useResource } from '../../data/store';
-import { fmtBytes, fmtClock, fmtRate } from '../../domain/format';
-import { serviceHref } from '../../route';
+import { fmtCpu } from '../../domain/appState';
+import { fmtBytes, fmtDuration } from '../../domain/format';
+import { href, serviceHref } from '../../route';
 import { Link, navigate, useQuery } from '../../router';
-import type { ResourceRow, ResourcesResponse } from '../../types';
 import { EmptyState, Loading, PageHeader, Section } from '../../ui/kit';
+import { Stat } from '../../ui/Stat';
 
 const SORTS = { mem: '按内存', cpu: '按 CPU', name: '按名字' } as const;
 type Sort = keyof typeof SORTS;
-const CHART = { disabled: true } as const;
+
+interface Row {
+  id: string;
+  kind: 'service' | 'app';
+  name: string;
+  to: string;
+  unit: string | null;
+  pid: number | null;
+  memoryBytes: number | null;
+  cpuPercent: number | null;
+  cpuNanos: number | null;
+  tasks: number | null;
+}
+
+const orNull = (v: number | null | undefined) => (v === undefined ? null : v);
 
 export default function ResourcesPage() {
-  const res = useResource<ResourcesResponse>('resources', 3000);
+  const { services, info, loading } = useCore();
+  const apps = useResource<AppsSnapshot>('apps', CORE_PERIOD);
   const [query, setQuery] = useQuery();
   const sort: Sort = (query.get('sort') as Sort) in SORTS ? (query.get('sort') as Sort) : 'mem';
-  const d = res.data;
-  const sys = d?.system ?? null;
-  const memPct = sys && sys.sysMemTotal > 0 ? Math.round((sys.sysMemUsed / sys.sysMemTotal) * 1000) / 10 : 0;
-  const points = useMemo(
-    () => (d?.systemHistory ?? []).map((p) => ({ t: fmtClock(p.at), cpu: p.cpuPercent, mem: p.memPercent, rx: p.rxKBs, tx: p.txKBs })),
-    [d],
-  );
+
   const rows = useMemo(() => {
-    const list = [...(d?.services ?? [])];
+    const list: Row[] = [];
+    for (const s of services) {
+      if (!s.run.unit) continue;
+      list.push({
+        id: `svc:${s.name}`,
+        kind: 'service',
+        name: s.name,
+        to: serviceHref(s.name, 'resources'),
+        unit: s.run.unit,
+        pid: s.run.pid,
+        memoryBytes: orNull(s.run.memoryBytes),
+        cpuPercent: s.run.pid !== null ? orNull(s.run.cpuPercent) : null,
+        cpuNanos: orNull(s.run.cpuNanos),
+        tasks: orNull(s.run.tasks),
+      });
+    }
+    for (const a of apps.data?.apps ?? []) {
+      if (a.units.length === 0) continue;
+      list.push({
+        id: `app:${a.id}`,
+        kind: 'app',
+        name: a.title,
+        to: href({ page: 'apps' }, { log: a.id }),
+        unit: a.units[0] ?? null,
+        pid: a.mainPid,
+        memoryBytes: a.memoryBytes,
+        cpuPercent: a.cpuPercent,
+        cpuNanos: null,
+        tasks: null,
+      });
+    }
     if (sort === 'name') return list.sort((a, b) => a.name.localeCompare(b.name));
     if (sort === 'cpu') return list.sort((a, b) => (b.cpuPercent ?? -1) - (a.cpuPercent ?? -1));
-    return list.sort((a, b) => (b.memMB ?? -1) - (a.memMB ?? -1));
-  }, [d, sort]);
-  const cpuHot = d?.thresholds.cpuPercent ?? 90;
+    return list.sort((a, b) => (b.memoryBytes ?? -1) - (a.memoryBytes ?? -1));
+  }, [services, apps.data, sort]);
 
-  const columns = useMemo<ColumnDef<ResourceRow>[]>(
+  const live = rows.filter((r) => r.pid !== null);
+  const totalMem = live.reduce((n, r) => n + (r.memoryBytes ?? 0), 0);
+  const totalCpu = live.some((r) => r.cpuPercent !== null) ? live.reduce((n, r) => n + (r.cpuPercent ?? 0), 0) : null;
+  const totalTasks = live.reduce((n, r) => n + (r.tasks ?? 0), 0);
+
+  const columns = useMemo<ColumnDef<Row>[]>(
     () => [
       {
         id: 'name',
-        header: '服务',
+        header: '名称',
         enableSorting: false,
         cell: ({ row: { original: r } }) => (
           <span className="flex items-center gap-1.5">
-            <Link to={serviceHref(r.name, 'resources')} className="font-mono font-medium hover:text-brand hover:underline" onClick={(e) => e.stopPropagation()}>
+            <Link to={r.to} className="font-mono font-medium hover:text-brand hover:underline" onClick={(e) => e.stopPropagation()}>
               {r.name}
             </Link>
-            {!r.monitored && <Badge variant="secondary">未托管</Badge>}
+            <Badge variant="secondary">{r.kind === 'service' ? '服务' : '应用'}</Badge>
           </span>
         ),
       },
-      { id: 'pid', header: '进程', enableSorting: false, cell: ({ row: { original: r } }) => <span className="font-mono text-muted-foreground tabular-nums">{r.pid ?? '—'}{r.processes && r.processes > 1 ? ` ×${r.processes}` : ''}</span> },
-      { id: 'mem', header: '内存', enableSorting: false, cell: ({ row: { original: r } }) => <span className={cn('tabular-nums', r.memRatio !== null && r.memRatio >= 1 && 'font-semibold text-destructive')}>{r.memMB === null ? '—' : `${r.memMB} MB`}</span> },
-      { id: 'cpu', header: 'CPU', enableSorting: false, cell: ({ row: { original: r } }) => <span className={cn('tabular-nums', r.cpuPercent !== null && r.cpuPercent >= cpuHot && 'font-semibold text-destructive')}>{r.cpuPercent === null ? '—' : `${r.cpuPercent}%`}</span> },
-      { id: 'rx', header: '下行', enableSorting: false, cell: ({ row }) => <span className="tabular-nums">{fmtRate(row.original.rxBps)}</span> },
-      { id: 'tx', header: '上行', enableSorting: false, cell: ({ row }) => <span className="tabular-nums">{fmtRate(row.original.txBps)}</span> },
-      {
-        id: 'ratio',
-        header: '内存水位',
-        enableSorting: false,
-        cell: ({ row: { original: r } }) =>
-          r.memRatio === null ? '—' : <Progress className="w-28" size="sm" value={Math.min(100, Math.round(r.memRatio * 100))} tone={r.memRatio >= 1 ? 'destructive' : r.memRatio >= 0.75 ? 'warning' : 'default'} />,
-      },
-      { id: 'sockets', header: '连接', enableSorting: false, cell: ({ row }) => <span className="text-muted-foreground tabular-nums">{row.original.sockets ?? '—'}</span> },
+      { id: 'unit', header: 'unit', enableSorting: false, cell: ({ row: { original: r } }) => <span className="font-mono text-xs text-muted-foreground">{r.unit ?? '—'}</span> },
+      { id: 'pid', header: '主进程', enableSorting: false, cell: ({ row: { original: r } }) => <span className="font-mono text-muted-foreground tabular-nums">{r.pid ?? '—'}</span> },
+      { id: 'mem', header: '内存', enableSorting: false, cell: ({ row: { original: r } }) => <span className="tabular-nums">{r.memoryBytes === null ? '—' : fmtBytes(r.memoryBytes)}</span> },
+      { id: 'cpu', header: 'CPU', enableSorting: false, cell: ({ row: { original: r } }) => <span className="tabular-nums">{fmtCpu(r.cpuPercent) ?? '—'}</span> },
+      { id: 'cputime', header: 'CPU 时间', enableSorting: false, cell: ({ row: { original: r } }) => <span className="text-muted-foreground tabular-nums">{r.cpuNanos === null ? '—' : fmtDuration(r.cpuNanos / 1e9)}</span> },
+      { id: 'tasks', header: '任务数', enableSorting: false, cell: ({ row: { original: r } }) => <span className="text-muted-foreground tabular-nums">{r.tasks ?? '—'}</span> },
     ],
-    [cpuHot],
+    [],
   );
 
-  if (res.loading) return <Loading rows={4} />;
-  if (!d) return <EmptyState tone="destructive" title="读不到资源数据" description={res.error} />;
-
+  if (loading) return <Loading rows={4} />;
   return (
     <>
-      <PageHeader
-        title="资源"
-        description={`每 ${Math.round(d.intervalMs / 1000)}s 采一次宿主与面板托管服务的整棵进程树; 超过 ${fmtBytes(d.thresholds.memBytes)} 或 CPU ${cpuHot}% 写告警`}
-        actions={
-          <>
-            <StatefulButton size="sm" variant="outline" action={sampleResources} pendingLabel="采集中">
-              立即采样
-            </StatefulButton>
-            <StatefulButton size="sm" variant="ghost" action={resetResources} pendingLabel="清空中">
-              清空历史
-            </StatefulButton>
-          </>
-        }
-      />
-      {!d.enabled && (
+      <PageHeader title="资源" description="每个服务和应用各是一个 systemd --user unit, 数字是它整个 cgroup 的记账; 只在这一页打开时读取, 不存历史" />
+      {info?.execMode !== 'systemd-unit' && (
         <Alert variant="warning">
-          <AlertDescription>资源监控已被环境变量关闭 (HX_WEBX_RESOURCES=false), 只显示已落盘的历史样本</AlertDescription>
-        </Alert>
-      )}
-      {!d.trafficAvailable && (
-        <Alert variant="warning">
-          <AlertDescription>流量统计不可用: {d.trafficReason ?? '未知原因'}; 内存与 CPU 不受影响</AlertDescription>
+          <AlertDescription>守护进程不管理 unit ({info?.execDetail || '原因未知'}), 没有可读的记账</AlertDescription>
         </Alert>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="系统 CPU" icon={<Cpu />} value={sys?.sysCpuPercent == null ? '—' : `${sys.sysCpuPercent}%`} />
-        <Stat label="系统内存" icon={<MemoryStick />} value={`${memPct}%`} extra={sys ? `${fmtBytes(sys.sysMemUsed)} / ${fmtBytes(sys.sysMemTotal)}` : undefined} color="var(--chart-2)" />
-        <Stat label="被监控服务" icon={<Activity />} value={sys?.monitored ?? 0} extra="面板托管且在运行" color="var(--chart-3)" />
-        <Stat label="已积累样本" icon={<Gauge />} value={d.samples} extra={d.latestAt ? `最近 ${fmtClock(d.latestAt)}` : '还没有样本'} color="var(--chart-4)" />
-      </div>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Section title="CPU 与内存 (%)">
-          {points.length < 2 ? <EmptyState compact title="还在攒样本" /> : <AreaTrend data={points} x="t" height={200} animation={CHART} series={[{ key: 'cpu', label: 'CPU %' }, { key: 'mem', label: '内存 %' }]} />}
-        </Section>
-        <Section title="流量 (KB/s, 被监控服务之和, 仅 TCP)">
-          {points.length < 2 || !d.trafficAvailable ? <EmptyState compact title={d.trafficAvailable ? '还在攒样本' : '流量统计不可用'} /> : <AreaTrend data={points} x="t" height={200} animation={CHART} series={[{ key: 'rx', label: '下行' }, { key: 'tx', label: '上行' }]} />}
-        </Section>
+        <Stat label="在运行的 unit" icon={<Activity />} value={live.length} extra={`共 ${rows.length} 个`} />
+        <Stat label="内存合计" icon={<MemoryStick />} value={live.length ? fmtBytes(totalMem) : '—'} color="var(--chart-2)" />
+        <Stat label="CPU 合计" icon={<Cpu />} value={fmtCpu(totalCpu) ?? '—'} extra="两次读数之差" color="var(--chart-3)" />
+        <Stat label="任务数合计" icon={<ListTree />} value={live.length ? totalTasks : '—'} extra="仅服务" color="var(--chart-4)" />
       </div>
       <Section
-        title="逐服务当前值"
-        description="整棵进程树之和; 未托管的服务没有可信 PID, 不采"
+        title="逐个 unit"
         flush
         action={
           <Select value={sort} onValueChange={(v) => setQuery({ sort: v === 'mem' ? '' : v })}>
@@ -135,32 +140,12 @@ export default function ResourcesPage() {
           </Select>
         }
       >
-        <DataTable data={rows} columns={columns} getRowId={(r) => r.name} density="compact" pageSize={200} onRowClick={(r) => navigate(serviceHref(r.name, 'resources'))} empty="还没有被监控的服务" aria-label="逐服务资源" />
-      </Section>
-      <Section title="告警流水" description="同时写进事件流 (resource.mem_high / resource.cpu_high)">
-        {d.alerts.length === 0 ? (
-          <EmptyState compact title="还没有触发过资源告警" />
+        {rows.length === 0 ? (
+          <div className="px-4">
+            <EmptyState compact title="守护进程还没有运行过任何 unit" description="从服务或启动器启动一个, 这里就有它的记账" />
+          </div>
         ) : (
-          <ItemGroup size="sm">
-            {[...d.alerts].reverse().map((a) => (
-              <Item key={`${a.at}-${a.name}-${a.kind}`}>
-                <ItemMeta className="w-20 font-mono tabular-nums">{fmtClock(a.at)}</ItemMeta>
-                <Badge variant="outline" dot={a.kind === 'mem' ? 'warning' : 'destructive'}>
-                  {a.kind === 'mem' ? '内存' : 'CPU'}
-                </Badge>
-                <ItemContent>
-                  <ItemTitle className="font-normal">
-                    <ItemTrigger asChild>
-                      <Link to={serviceHref(a.name, 'resources')} className="font-mono">
-                        {a.name}
-                      </Link>
-                    </ItemTrigger>
-                  </ItemTitle>
-                </ItemContent>
-                <ItemMeta>{a.kind === 'mem' ? `${Math.round(a.value / 1024 / 1024)} MB (阈值 ${Math.round(a.threshold / 1024 / 1024)} MB)` : `${a.value}% (阈值 ${a.threshold}%)`}</ItemMeta>
-              </Item>
-            ))}
-          </ItemGroup>
+          <DataTable data={rows} columns={columns} getRowId={(r) => r.id} density="compact" pageSize={200} onRowClick={(r) => navigate(r.to)} aria-label="逐个 unit 的资源" />
         )}
       </Section>
     </>

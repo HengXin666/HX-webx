@@ -43,7 +43,7 @@ export function OverviewPage() {
         {tone === 'success' ? <CircleCheck /> : tone === 'warning' ? <TriangleAlert /> : <CircleAlert />}
         <AlertTitle className="text-base">{headline}</AlertTitle>
         <AlertDescription>
-          {health.total} 个注册服务 · 看护纳管 {watchdog?.watched ?? 0} 个 · 已自动重启 {watchdog?.totalAutoRestarts ?? 0} 次 · {pinned} 个常驻
+          {health.total} 个注册服务 · 看护纳管 {watchdog?.watched ?? 0} 个 · 已自动重启 {watchdog?.autoRestarts ?? 0} 次 · {pinned} 个常驻
         </AlertDescription>
       </Alert>
 

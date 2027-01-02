@@ -9,7 +9,6 @@ import type {
   LaunchResult,
   PortQueryResult,
   RegisterRequest,
-  ReminderInput,
   ServiceGroupView,
   ServiceView,
   StopResult,
@@ -148,51 +147,11 @@ export const setPinned = (name: string, pinned: boolean) =>
 
 export const runWatchdog = () =>
   run(async () => {
-    const r = await send<{ acted: number }>('POST', '/api/ops/watchdog/tick', {});
-    toast.info(r.acted > 0 ? `本轮巡检处理了 ${r.acted} 个服务` : '本轮巡检没有需要处理的服务');
+    // hx-webxd answers the names it acted on; systemd restarts crashes itself, so the list is usually empty
+    const r = await send<{ acted: string[] | number }>('POST', '/api/ops/watchdog/tick', {});
+    const n = Array.isArray(r.acted) ? r.acted.length : r.acted;
+    toast.info(n > 0 ? `本轮巡检处理了 ${n} 个服务` : '本轮巡检没有需要处理的服务');
   }, '巡检失败', [...CORE, 'events*']);
-
-export const sampleResources = () =>
-  run(async () => {
-    await send('POST', '/api/ops/resources/tick', {});
-    toast.success('已采集一轮');
-  }, '采样失败', ['resources*']);
-
-export const resetResources = () =>
-  run(async () => {
-    await send('POST', '/api/ops/resources/reset', {});
-    toast.success('资源历史已清空');
-  }, '清空失败', ['resources*']);
-
-const R = ['reminders'];
-
-export const saveReminder = (input: ReminderInput, id?: string) =>
-  run(async () => {
-    await send(id ? 'PUT' : 'POST', id ? `/api/reminders/${enc(id)}` : '/api/reminders', input);
-    toast.success(id ? '提醒已更新' : '提醒已创建');
-  }, '保存提醒失败', R);
-
-export const setReminderEnabled = (id: string, enabled: boolean) =>
-  run(() => send('PUT', `/api/reminders/${enc(id)}`, { enabled }), '切换失败', R);
-
-export const deleteReminder = (id: string, name: string) =>
-  run(async () => {
-    await send('DELETE', `/api/reminders/${enc(id)}`);
-    toast.success(`已删除提醒「${name}」`);
-  }, '删除失败', R);
-
-// The trigger request only returns after the user closes the notification, so it is not awaited
-export function triggerReminder(id: string, name: string): void {
-  toast.success(`已发出「${name}」`, { description: '去把它关掉吧' });
-  void send('POST', `/api/reminders/${enc(id)}/trigger`).catch(() => undefined);
-  setTimeout(() => invalidate('reminders'), 1500);
-}
-
-export const silenceReminder = (id: string, name: string) =>
-  run(async () => {
-    await send('POST', `/api/reminders/${enc(id)}/silence`);
-    toast.info(`已停掉「${name}」的音效`);
-  }, '静音失败', R);
 
 const CRED = ['credentials', 'coverage'];
 

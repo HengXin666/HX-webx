@@ -1,7 +1,9 @@
 // Which request feeds which store key. Every core key comes from one GET /api/snapshot with If-None-Match; a 304 leaves the
 // store untouched so nothing re-renders. Other keys are page extras fetched only while a view subscribes to them
+import type { AppsWire } from '../appTypes';
 import type { Snapshot } from '../platformTypes';
 import { enc, get, getIfChanged } from './api';
+import { appsSnapshot } from './appsWire';
 import { CORE_KEYS, coreValues } from './snapshot';
 
 export { CORE_KEYS };
@@ -9,18 +11,21 @@ export { CORE_KEYS };
 const URLS: Record<string, string> = {
   infoFull: '/api/info',
   apps: '/api/apps',
-  appsDiscover: '/api/apps/discover',
+  appsScan: '/api/apps/scan',
   watchdogFull: '/api/ops/watchdog',
   groupDecls: '/api/groups',
-  reminders: '/api/reminders',
-  resources: '/api/ops/resources',
   credentials: '/api/credentials',
   coverage: '/api/credentials/coverage',
   notifyConfig: '/api/notify/config',
   notifyCenter: '/api/notify/center?limit=200',
 };
 
-// Parametric keys: events?<qs>, logs/<name>?tail=N, appLogs/<id>?lines=N, resources/<name>, port/<n>
+// Wire shapes the views do not draw as is
+const SHAPE: Record<string, (v: unknown) => unknown> = {
+  apps: (v) => appsSnapshot(v as AppsWire),
+};
+
+// Parametric keys: events?<qs>, logs/<name>?tail=N, appLogs/<id>?lines=N, port/<n>
 function urlOf(key: string): string {
   if (key in URLS) return URLS[key]!;
   if (key.startsWith('events')) return `/api/ops/events${key.slice('events'.length)}`;
@@ -28,7 +33,6 @@ function urlOf(key: string): string {
   const [name = '', qs] = rest.split('?');
   if (kind === 'appLogs') return `/api/apps/${enc(name)}/logs${qs ? `?${qs}` : ''}`;
   if (kind === 'logs') return `/api/services/${enc(name)}/logs${qs ? `?${qs}` : ''}`;
-  if (kind === 'resources') return `/api/ops/resources/${enc(name)}`;
   if (kind === 'port') return `/api/ports/${enc(name)}`;
   throw new Error(`未知数据键: ${key}`);
 }
@@ -42,6 +46,9 @@ export interface FetchPlan {
 
 let etag: string | null = null;
 
+// The ETag of the snapshot the store holds; the stream compares against it before asking again
+export const snapshotEtag = () => etag;
+
 async function fetchSnapshot(): Promise<Record<string, unknown> | null> {
   const r = await getIfChanged<Snapshot>('/api/snapshot', etag);
   if (r === null) return null;
@@ -52,7 +59,16 @@ async function fetchSnapshot(): Promise<Record<string, unknown> | null> {
 const CORE = new Set<string>(CORE_KEYS);
 
 export function planFetch(keys: string[]): FetchPlan[] {
-  const plans: FetchPlan[] = keys.filter((k) => !CORE.has(k)).map((key) => ({ id: key, keys: [key], run: async () => ({ [key]: await get(urlOf(key)) }) }));
+  const plans: FetchPlan[] = keys
+    .filter((k) => !CORE.has(k))
+    .map((key) => ({
+      id: key,
+      keys: [key],
+      run: async () => {
+        const v = await get(urlOf(key));
+        return { [key]: SHAPE[key] ? SHAPE[key](v) : v };
+      },
+    }));
   if (keys.some((k) => CORE.has(k))) plans.unshift({ id: 'snapshot', keys: CORE_KEYS, run: fetchSnapshot });
   return plans;
 }

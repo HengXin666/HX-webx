@@ -1,7 +1,8 @@
 // Auth gate, shell and the route switch
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Spin } from '@hx/ui/ui/spin';
 import { useAuth } from './data/auth';
+import { startStream } from './data/stream';
 import { GroupDetail, GroupsPage } from './pages/groups/GroupsPage';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/overview/OverviewPage';
@@ -19,7 +20,6 @@ const EventsPage = lazy(() => import('./pages/events/EventsPage').then((m) => ({
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const PortsPage = lazy(() => import('./pages/monitor/PortsPage').then((m) => ({ default: m.PortsPage })));
 const WatchdogPage = lazy(() => import('./pages/monitor/WatchdogPage').then((m) => ({ default: m.WatchdogPage })));
-const RemindersPage = lazy(() => import('./pages/reminders/RemindersPage').then((m) => ({ default: m.RemindersPage })));
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 function Page({ route, session, onLogout }: { route: Route; session: { local: boolean; username: string | null }; onLogout: () => void }) {
@@ -49,10 +49,6 @@ function Page({ route, session, onLogout }: { route: Route; session: { local: bo
       return <NotificationsPage tab={route.tab} />;
     case 'notify-channel':
       return <ChannelEditorPage key={route.id} id={route.id} />;
-    case 'reminders':
-    case 'reminder-new':
-    case 'reminder-edit':
-      return <RemindersPage route={route} />;
     case 'settings':
       return <SettingsPage section={route.section} session={session} onLogout={onLogout} />;
   }
@@ -61,6 +57,7 @@ function Page({ route, session, onLogout }: { route: Route; session: { local: bo
 export default function App() {
   const auth = useAuth();
   const { route } = useLocation();
+  useEffect(() => (auth.authenticated ? startStream() : undefined), [auth.authenticated]);
   if (auth.authenticated === false) return <LoginPage onLogin={auth.login} />;
   if (auth.authenticated === null) {
     return (

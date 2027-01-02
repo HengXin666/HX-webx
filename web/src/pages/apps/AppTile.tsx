@@ -1,12 +1,12 @@
 // One launcher tile: icon with a live status dot, the first action as one click, the rest on hover or focus
 import { useState, type KeyboardEvent } from 'react';
-import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from '@hx/ui/ui/avatar';
+import { Avatar, AvatarBadge, AvatarFallback } from '@hx/ui/ui/avatar';
 import { Badge } from '@hx/ui/ui/badge';
 import { Button } from '@hx/ui/ui/button';
 import { cn } from '@hx/ui/utils';
 import { AppWindow, ExternalLink, Loader2, Pin, Play, RotateCw, ScrollText, Server, Square, Timer } from 'lucide-react';
 import type { AppView } from '../../appTypes';
-import { appAction, appIconUrl, setPinned, type AppAction } from '../../data/appActions';
+import { appAction, setPinned, type AppAction } from '../../data/appActions';
 import { quiet } from '../../data/actions';
 import { appStateView, fmtCpu, isBusy, isLive, primaryOf } from '../../domain/appState';
 import { fmtBytes, fmtDuration } from '../../domain/format';
@@ -23,15 +23,12 @@ const DOT: Record<string, string> = {
 
 const PENDING: Record<AppAction, AppView['state']> = { start: 'starting', stop: 'stopping', restart: 'restarting' };
 
-export function AppIcon({ app, size = 'default', dot = true }: { app: Pick<AppView, 'id' | 'title' | 'kind' | 'hasIcon' | 'state'>; size?: 'sm' | 'default' | 'lg'; dot?: boolean }) {
-  const [broken, setBroken] = useState(false);
+// hx-webxd serves no app icons, so every tile draws its kind's glyph
+export function AppIcon({ app, size = 'default', dot = true }: { app: Pick<AppView, 'id' | 'title' | 'kind' | 'state'>; size?: 'sm' | 'default' | 'lg'; dot?: boolean }) {
   const Fallback = app.kind === 'service' ? Server : AppWindow;
   const tone = appStateView(app as AppView).tone;
   return (
     <Avatar size={size} className="overflow-visible rounded-lg">
-      {app.hasIcon && !broken && (
-        <AvatarImage className="rounded-lg object-contain" src={appIconUrl(app.id)} alt="" onLoadingStatusChange={(s) => s === 'error' && setBroken(true)} />
-      )}
       <AvatarFallback className="rounded-lg bg-brand-soft text-brand">
         <Fallback className="size-1/2" />
       </AvatarFallback>
@@ -99,9 +96,16 @@ export function AppTile({ app, selected, onLogs }: { app: AppView; selected: boo
         </Hint>
       </div>
 
-      {(app.origin === 'menu' || app.stale || app.runnerType === 'unit' || app.nRestarts > 0 || app.health === 'bad') && (
+      {(app.managed?.version || app.stale || app.runnerType === 'unit' || app.nRestarts > 0 || app.health === 'bad') && (
         <div className="flex flex-wrap gap-1">
-          {app.origin === 'menu' && <Badge variant="secondary">菜单启动</Badge>}
+          {app.managed?.version && <Badge variant="secondary">v{app.managed.version}</Badge>}
+          {app.managed?.latest && app.managed.latest !== app.managed.version && (
+            <Hint text="在启动器的「整理与更新」里安装">
+              <Badge variant="outline" dot="info">
+                有新版 {app.managed.latest}
+              </Badge>
+            </Hint>
+          )}
           {app.runnerType === 'unit' && <Badge variant="outline">systemd 单元</Badge>}
           {app.stale && (
             <Hint text="配置改过, 重启后按新配置运行">
