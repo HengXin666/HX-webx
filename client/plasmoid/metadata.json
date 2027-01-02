@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [{ "Name": "Heng_Xin" }],
+        "Category": "System Information",
+        "Description": "HX-Webx: HX apps and web services, status and one-click start / stop / restart",
+        "Description[zh_CN]": "HX-Webx: HX 应用与 Web 服务的状态, 一键打开 / 起停 / 重启",
+        "Icon": "network-server",
+        "Id": "org.hx.webx",
+        "License": "MIT",
+        "Name": "HX-Webx",
+        "Name[zh_CN]": "HX-Webx 面板",
+        "Version": "0.1.0",
+        "Website": "https://github.com/HengXin666/HX-webx"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
