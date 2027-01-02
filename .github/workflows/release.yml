@@ -12,9 +12,6 @@ on:
 permissions:
   contents: write
 
-env:
-  HX_UI_VERSION: 2.31.0
-
 jobs:
   binaries:
     runs-on: ubuntu-latest
@@ -28,14 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      # web/package.json links @hx/ui at ../../../HXLoLis/components/HX-UI; CI puts this release of it there, as the image job does
-      - name: HX-UI ${{ env.HX_UI_VERSION }}
-        run: |
-          d="$(realpath -m "$GITHUB_WORKSPACE/web/../../..")/HXLoLis/components/HX-UI"
-          mkdir -p "$d"
-          curl -fsSL "https://github.com/HengXin666/HX-UI/releases/download/v${HX_UI_VERSION}/hx-ui-${HX_UI_VERSION}.tgz" | tar -xz -C "$d" --strip-components=1
-          npm --prefix "$d" install --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Build the console
         run: |
