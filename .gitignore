@@ -7,3 +7,5 @@ data/*.json.tmp
 .env
 .env.local
 *.tsbuildinfo
+build/
+.shots/

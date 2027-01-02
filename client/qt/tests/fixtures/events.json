@@ -1,0 +1,57 @@
+{
+ "ok": true,
+ "data": {
+  "events": [
+   {
+    "id": 58,
+    "at": 1767345570000,
+    "level": "error",
+    "type": "service.crashed",
+    "message": "unit 退出码 1, 60 秒内第 3 次",
+    "service": "hx-browser"
+   },
+   {
+    "id": 57,
+    "at": 1767345505000,
+    "level": "info",
+    "type": "service.started",
+    "message": "已启动, 1.2 秒就绪",
+    "service": "gh-registrar"
+   },
+   {
+    "id": 56,
+    "at": 1767345360000,
+    "level": "warn",
+    "type": "service.unhealthy",
+    "message": "健康检查超时 (3 次)",
+    "service": "botark-api"
+   },
+   {
+    "id": 55,
+    "at": 1767345000000,
+    "level": "info",
+    "type": "app.started",
+    "message": "HX-MiteMite 已启动"
+   },
+   {
+    "id": 54,
+    "at": 1767343800000,
+    "level": "info",
+    "type": "group.started",
+    "message": "开发栈: 2 个已启动, 1 个跳过"
+   },
+   {
+    "id": 53,
+    "at": 1767342000000,
+    "level": "info",
+    "type": "daemon.ready",
+    "message": "hx-webxd 0.5.0 已就绪, 接管 6 个服务"
+   }
+  ],
+  "days": [
+   "2027-01-02"
+  ],
+  "buffered": 58,
+  "bytes": 20480
+ }
+}

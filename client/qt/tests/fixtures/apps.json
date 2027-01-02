@@ -1,0 +1,74 @@
+{
+ "ok": true,
+ "data": {
+  "units": true,
+  "apps": [
+   {
+    "id": "hx-mitemite",
+    "title": "HX-MiteMite",
+    "kind": "appimage",
+    "runner": {},
+    "pinned": true,
+    "autostart": false,
+    "createdAt": 1767345600000,
+    "updatedAt": 1767345600000,
+    "status": {
+     "kind": "app",
+     "key": "hx-mitemite",
+     "unit": "hx-app-hx-mitemite.service",
+     "active": "active",
+     "sub": "running",
+     "mainPid": 5151,
+     "nRestarts": 0,
+     "exitStatus": 0,
+     "breaker": {}
+    },
+    "running": true
+   },
+   {
+    "id": "hx-island",
+    "title": "HX-Island",
+    "kind": "appimage",
+    "runner": {},
+    "pinned": true,
+    "autostart": false,
+    "createdAt": 1767345600000,
+    "updatedAt": 1767345600000,
+    "status": {
+     "kind": "app",
+     "key": "hx-island",
+     "unit": "hx-app-hx-island.service",
+     "active": "inactive",
+     "sub": "dead",
+     "mainPid": 0,
+     "nRestarts": 0,
+     "exitStatus": 0,
+     "breaker": {}
+    },
+    "running": false
+   },
+   {
+    "id": "hx-pxy-client",
+    "title": "HX-Pxy",
+    "kind": "appimage",
+    "runner": {},
+    "pinned": false,
+    "autostart": false,
+    "createdAt": 1767345600000,
+    "updatedAt": 1767345600000,
+    "status": {
+     "kind": "app",
+     "key": "hx-pxy-client",
+     "unit": "hx-app-hx-pxy-client.service",
+     "active": "failed",
+     "sub": "dead",
+     "mainPid": 0,
+     "nRestarts": 0,
+     "exitStatus": 0,
+     "breaker": {}
+    },
+    "running": false
+   }
+  ]
+ }
+}
