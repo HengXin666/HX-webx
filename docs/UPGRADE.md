@@ -6,7 +6,7 @@
 
 ## 产物
 
-- hx-webxd (取代容器的守护进程, #47): `.github/workflows/release.yml` 在 `v*` tag 上构建 `hx-webxd-linux-{amd64,arm64}`, 各带 `.sha256`, 加 `SHA256SUMS` 和 `install.sh`, 发 GitHub Release
+- hx-webxd (取代容器的守护进程, #47): `.github/workflows/release.yml` 在 `v*` tag 上构建 `hx-webxd_<tag>_linux_{amd64,arm64}.tar.gz` (二进制 + 面板 `web/`) 和裸二进制 `hx-webxd-linux-{amd64,arm64}`, 各带 `.sha256`, 加 `SHA256SUMS` 和 `install.sh`, 发 GitHub Release
 
 - Docker 镜像 `ghcr.io/hengxin666/hx-webx:<完整 git sha>` (服务端 + 面板), 只由 CI 构建: `.github/workflows/gates.yml` 的 `image` 作业,
   在类型检查, 单测, 真 systemd --user 测试, 假 docker 闸门测试 (job `gates`) 都过了之后构建; main 上的提交推送, PR 只构建不推。
@@ -15,7 +15,7 @@
 
 ## 安装位置
 
-- hx-webxd: `install.sh --version <tag>` (或 `--from <文件|URL>`) 装进 `~/.local/lib/hx-webx/versions/<版本>/`, `current` / `previous` 软链, unit 在 `$XDG_CONFIG_HOME/systemd/user`
+- hx-webxd: `install.sh --version <tag>` (或 `--from <文件|URL>`) 装进 `~/.local/lib/hx-webx/versions/<版本>/` (`hx-webxd` 与 `web/`), `current` / `previous` 软链, unit 在 `$XDG_CONFIG_HOME/systemd/user`
   (`hx-webx.socket`, `hx-webxd.service`, `hx-webxd-safe.service`, `hx-webxd-recover.service`)。换版: `hx-webxd upgrade --from <文件|URL> [--sha256 X]`; 上一版由 `previous` 指着, 只留这两个版本。
   设计见 `.agents/notes/implemented/architecture/2027-01-02-daemon-lifecycle.md`
 

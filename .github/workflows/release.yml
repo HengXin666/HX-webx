@@ -1,6 +1,7 @@
 name: release
 
-# hx-webxd release binaries: a v* tag builds linux amd64 and arm64 with their SHA-256 and publishes a GitHub Release.
+# hx-webxd releases: a v* tag builds linux amd64 and arm64, each as a bare binary and as a .tar.gz with the console (web/),
+# every file with its SHA-256, and publishes a GitHub Release.
 # install.sh and hx-webxd upgrade download these; nothing is built on the owner's machine (upgrade contract rule 8)
 
 on:
@@ -11,6 +12,9 @@ on:
 permissions:
   contents: write
 
+env:
+  HX_UI_VERSION: 2.31.0
+
 jobs:
   binaries:
     runs-on: ubuntu-latest
@@ -20,6 +24,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # web/package.json links @hx/ui at ../../../HXLoLis/components/HX-UI; CI puts this release of it there, as the image job does
+      - name: HX-UI ${{ env.HX_UI_VERSION }}
+        run: |
+          d="$(realpath -m "$GITHUB_WORKSPACE/web/../../..")/HXLoLis/components/HX-UI"
+          mkdir -p "$d"
+          curl -fsSL "https://github.com/HengXin666/HX-UI/releases/download/v${HX_UI_VERSION}/hx-ui-${HX_UI_VERSION}.tgz" | tar -xz -C "$d" --strip-components=1
+          npm --prefix "$d" install --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Build the console
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
 
       - name: go vet and test
         run: |
@@ -35,9 +56,16 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
               -ldflags "-s -w -X main.version=${VERSION}" -o "dist/hx-webxd-linux-$arch" ./cmd/hx-webxd
             (cd dist && sha256sum "hx-webxd-linux-$arch" > "hx-webxd-linux-$arch.sha256")
+            # The archive install.sh and hx-webxd upgrade take by default: the daemon and the console side by side
+            pkg="$(mktemp -d)"
+            cp "dist/hx-webxd-linux-$arch" "$pkg/hx-webxd"
+            cp -r web/dist "$pkg/web"
+            tar -czf "dist/hx-webxd_${VERSION}_linux_$arch.tar.gz" -C "$pkg" --owner=0 --group=0 hx-webxd web
+            rm -rf "$pkg"
+            (cd dist && sha256sum "hx-webxd_${VERSION}_linux_$arch.tar.gz" > "hx-webxd_${VERSION}_linux_$arch.tar.gz.sha256")
           done
           cp install.sh dist/install.sh
-          (cd dist && sha256sum hx-webxd-linux-amd64 hx-webxd-linux-arm64 install.sh > SHA256SUMS)
+          (cd dist && sha256sum hx-webxd-linux-* hx-webxd_*.tar.gz install.sh | grep -v '\.sha256' > SHA256SUMS)
           echo "$VERSION" > dist/VERSION
           ./dist/hx-webxd-linux-amd64 version
 
@@ -50,4 +78,5 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "hx-webxd $GITHUB_REF_NAME" --notes "Install: install.sh --version $GITHUB_REF_NAME; upgrade: hx-webxd upgrade --from <url of hx-webxd-linux-ARCH>" --verify-tag
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "hx-webxd $GITHUB_REF_NAME" --notes "Install: install.sh --version $GITHUB_REF_NAME; upgrade: hx-webxd upgrade --from <url of hx-webxd_${GITHUB_REF_NAME}_linux_ARCH.tar.gz>" --verify-tag

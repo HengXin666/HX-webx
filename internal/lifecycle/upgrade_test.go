@@ -1,8 +1,13 @@
 package lifecycle
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -200,4 +205,58 @@ func TestUpgradeRefusedWhileQuit(t *testing.T) {
 	if err := upgrader(p, f).Upgrade(context.Background(), bin, sum); err == nil {
 		t.Fatal("upgrade while quit")
 	}
+}
+
+func TestUpgradeFromArchiveInstallsBinaryAndWeb(t *testing.T) {
+	p, f := install(t, "v1")
+	d := t.TempDir()
+	bin, _ := fakeBinary(t, d, "version=v2", "start=good")
+	body, _ := os.ReadFile(bin)
+	arc := filepath.Join(d, "hx-webxd_v2_linux_amd64.tar.gz")
+	writeTarGz(t, arc, map[string]string{"hx-webxd": string(body), "web/index.html": "<html>"})
+	sum := fileSHA(t, arc)
+	if err := upgrader(p, f).Upgrade(context.Background(), arc, sum); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(p.Current(), "web", "index.html")); err != nil || string(b) != "<html>" {
+		t.Fatalf("web not installed: %q %v", b, err)
+	}
+}
+
+func TestUnpackRefusesEscapes(t *testing.T) {
+	d := t.TempDir()
+	arc := filepath.Join(d, "bad.tar.gz")
+	writeTarGz(t, arc, map[string]string{"../evil": "x"})
+	if err := unpack(arc, filepath.Join(d, "out")); err == nil {
+		t.Fatal("escape accepted")
+	}
+}
+
+func writeTarGz(t *testing.T, path string, files map[string]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write([]byte(body))
+	}
+	tw.Close()
+	gz.Close()
+}
+
+func fileSHA(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }

@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-1. **布局** (`internal/lifecycle/paths.go`): 程序 `~/.local/lib/hx-webx/versions/<版本>/hx-webxd`, `current` 和 `previous` 是指向 `versions/<版本>` 的相对软链;
+1. **布局** (`internal/lifecycle/paths.go`): 程序 `~/.local/lib/hx-webx/versions/<版本>/hx-webxd` 和面板 `versions/<版本>/web/` (unit 总是传 `--web-root <root>/current/web`, 没有面板时守护进程只记警告), `current` 和 `previous` 是指向 `versions/<版本>` 的相对软链;
    数据 `$XDG_DATA_HOME/hx-webx`, 退出标记, 换版记录和生命周期事件暂存在 `$XDG_STATE_HOME/hx-webx`, unit 在 `$XDG_CONFIG_HOME/systemd/user`。家目录根下不写任何东西
 2. **四个 unit 由二进制自己渲染** (`hx-webxd unit-files`, `internal/lifecycle/unitfiles.go`, 金样 `internal/lifecycle/testdata/units.golden`), install.sh 写入, 只在内容变了时 `daemon-reload` 一次:
    - `hx-webx.socket` 持有 `127.0.0.1:36100` 和 `%t/hx-webxd.sock`; 守护进程重启或换版时监听 fd 一直在 systemd 手里, 新连接在 backlog 里排队而不是被拒
@@ -26,7 +26,7 @@ Status: implemented
    socket 和两个服务 unit 都带 `ConditionPathExists=!%S/hx-webx/stopped`, 所以重新登录, socket 被连, 手动 start 都不会把它拉回来; `hx-webxd start` 清标记, reset-failed, 再起 socket 和服务
 6. **安全模式**: 库只读打开 (复用 `store.OpenReadOnly`, 与 "库比二进制新" 走同一条只读路径), 不接管不启动 unit, 不 sweep; 数据目录锁被别人占着也照样起 (只读);
    连只读都打不开时只答健康检查。每次进入只响一次: 桌面通知 + 事件, 下一个正常就绪的守护进程清掉 `safe-mode` 标记
-7. **换版** (`hx-webxd upgrade --from <文件|URL> [--sha256 X]`, `internal/lifecycle/upgrade.go`): 上锁 -> 下载到 `versions/.staging-*` (同一文件系统) 并校验 SHA-256 (没给就读 `<from>.sha256`, 没有就拒绝)
+7. **换版** (`hx-webxd upgrade --from <文件|URL> [--sha256 X]`, `internal/lifecycle/upgrade.go`): 上锁 -> 下载到 `versions/.staging-*` (同一文件系统) 并校验 SHA-256 (没给就读 `<from>.sha256`, 没有就拒绝); 发布包 `.tar.gz` (顶层 `hx-webxd` 和 `web/`) 解开, 只收普通文件和目录, 不许逃出目录, 裸二进制照收
    -> 新二进制的 `version` 和 `check --data-dir` (离线迁移预演) -> 改名成 `versions/<v>` -> `VACUUM INTO` 快照 (`snapshots/pre-upgrade-*`, 与迁移快照分开留 3 份, 崩溃循环里的迁移快照挤不掉它)
    -> 写 `upgrade.json` -> 先 `previous`, 再 `current` 原子切换 (rename 一个新软链) -> 只 `restart --no-block hx-webxd.service` -> 等新的 InvocationID 报 `STATUS=hx-webxd <v> ready`
    -> 观察期 (默认 30s) 内不能重启, 换 PID 或离开 active -> 提交, 只留 current 和 previous 两个版本。任何一步在切换前失败, 什么都没变; 切换后失败就回滚。被管的 unit 从不碰, socket 从不停
@@ -34,7 +34,7 @@ Status: implemented
    由旧版守护进程在拿到数据目录锁之后, 开库之前自己把快照放回去 (`lifecycle.ApplyPendingRestore`); 这样 socket 激活的启动永远看不到恢复到一半的库, 回滚期间客户端也还是排队不被拒
 9. **事件**: 换版器和安全模式写不了库 (库在守护进程手里, 或只读), 所以每一步追加到 `lifecycle.jsonl`, 守护进程启动时和每 5s 收进事件表 (`lifecycle.*`), 不再发告警;
    回滚和进入安全模式当时就用 notify-send 发一条紧急通知
-10. **产物**: `.github/workflows/release.yml` 在 `v*` tag 上构建 linux amd64/arm64 (`CGO_ENABLED=0`, `-X main.version=<tag>`), 每个带 `.sha256`, 另有 `SHA256SUMS` 和 install.sh, 发 GitHub Release。旧的镜像作业先不动
+10. **产物**: `.github/workflows/release.yml` 在 `v*` tag 上构建 linux amd64/arm64 (`CGO_ENABLED=0`, `-X main.version=<tag>`) 和面板, 每个架构一个裸二进制和一个 `hx-webxd_<tag>_linux_<arch>.tar.gz` (二进制 + `web/`), 各带 `.sha256`, 另有 `SHA256SUMS` 和 install.sh, 发 GitHub Release。旧的镜像作业先不动
 
 ## Consequences
 

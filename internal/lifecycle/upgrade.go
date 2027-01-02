@@ -87,7 +87,7 @@ func (u *Upgrader) step(level, typ, msg string, detail map[string]any) {
 	}
 }
 
-// Upgrade installs the binary at from (a file or an http(s) URL) and switches the daemon to it
+// Upgrade installs the release at from (a bare binary or a .tar.gz with hx-webxd and web/, as a file or an http(s) URL) and switches the daemon to it
 func (u *Upgrader) Upgrade(ctx context.Context, from, sha string) error {
 	u.defaults()
 	unlock, err := lockUpgrades(u.Paths)
@@ -176,8 +176,25 @@ func (u *Upgrader) stage(ctx context.Context, from, sha string) (string, string,
 		return "", dir, err
 	}
 	bin := filepath.Join(dir, Binary)
-	if err := fetch(ctx, from, bin, sha); err != nil {
+	dl := filepath.Join(dir, ".download")
+	if err := fetch(ctx, from, dl, sha); err != nil {
 		return "", dir, err
+	}
+	archive, err := isArchive(dl)
+	if err != nil {
+		return "", dir, err
+	}
+	if archive {
+		err = unpack(dl, dir)
+		os.Remove(dl)
+	} else {
+		err = os.Rename(dl, bin)
+	}
+	if err != nil {
+		return "", dir, err
+	}
+	if fi, err := os.Stat(bin); err != nil || !fi.Mode().IsRegular() {
+		return "", dir, fmt.Errorf("%s holds no %s", from, Binary)
 	}
 	out, err := u.Exec(ctx, bin, "version")
 	if err != nil {

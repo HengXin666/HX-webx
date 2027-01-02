@@ -8,7 +8,7 @@ usage:
   install.sh [--version TAG | --from FILE|URL] [--sha256 HEX] [--listen 127.0.0.1:PORT] [--no-start]
   install.sh --uninstall [--purge]
 
-Installs a CI release binary (never builds) into ~/.local/lib/hx-webx/versions/<v>/ with current/previous links.
+Installs a CI release (a .tar.gz with hx-webxd and web/, or a bare binary; never builds) into ~/.local/lib/hx-webx/versions/<v>/ with current/previous links.
 Running it again with the installed version only rewrites unit files; with a new version it hands over to
 `hx-webxd upgrade` (lossless, automatic rollback). --uninstall removes the program and its units and leaves the
 database, state and every managed service or app alone; --purge also deletes data and state and stops the managed
@@ -106,18 +106,27 @@ install() {
 	command -v sha256sum >/dev/null || die "needs sha256sum"
 	if [ -z "$FROM" ]; then
 		[ -n "$TAG" ] || die "give --version TAG or --from FILE|URL"
-		FROM="https://github.com/$REPO/releases/download/$TAG/hx-webxd-linux-$(arch)"
+		FROM="https://github.com/$REPO/releases/download/$TAG/hx-webxd_${TAG}_linux_$(arch).tar.gz"
 	fi
 	mkdir -p "$ROOT/versions" "$DATA" "$STATE" "$UNITDIR"
 	chmod 700 "$DATA" "$STATE"
 	stage="$(mktemp -d "$ROOT/versions/.staging-XXXXXX")"
 	trap 'rm -rf "$stage"' EXIT
-	fetch "$FROM" "$stage/hx-webxd"
+	fetch "$FROM" "$stage/.download"
 	if [ -z "$SHA" ]; then
-		fetch "$FROM.sha256" "$stage/sum" || die "no --sha256 and no $FROM.sha256"
-		SHA="$(awk '{print $1; exit}' "$stage/sum")"
+		fetch "$FROM.sha256" "$stage/.sum" || die "no --sha256 and no $FROM.sha256"
+		SHA="$(awk '{print $1; exit}' "$stage/.sum")"
+		rm -f "$stage/.sum"
 	fi
-	echo "$SHA  $stage/hx-webxd" | sha256sum -c --quiet - || die "checksum mismatch for $FROM"
+	echo "$SHA  $stage/.download" | sha256sum -c --quiet - || die "checksum mismatch for $FROM"
+	# A release archive holds hx-webxd and web/ at its top; a bare binary is the daemon alone
+	if gzip -t "$stage/.download" 2>/dev/null; then
+		tar -xzf "$stage/.download" -C "$stage" --no-same-owner
+		rm -f "$stage/.download"
+	else
+		mv "$stage/.download" "$stage/hx-webxd"
+	fi
+	[ -f "$stage/hx-webxd" ] || die "$FROM holds no hx-webxd"
 	chmod 755 "$stage" "$stage/hx-webxd"
 	ver="$("$stage/hx-webxd" version)"
 	cur=""
@@ -126,7 +135,9 @@ install() {
 	if [ -n "$cur" ] && [ "$cur" != "$ver" ]; then
 		log "installed $cur, handing over to hx-webxd upgrade for $ver"
 		"$ROOT/current/hx-webxd" start >/dev/null 2>&1 || true
-		"$ROOT/current/hx-webxd" upgrade --from "$stage/hx-webxd" --sha256 "$SHA"
+		tar -czf "$stage.tar.gz" -C "$stage" .
+		trap 'rm -rf "$stage" "$stage.tar.gz"' EXIT
+		"$ROOT/current/hx-webxd" upgrade --from "$stage.tar.gz" --sha256 "$(sha256sum "$stage.tar.gz" | cut -d' ' -f1)"
 	elif [ -z "$cur" ]; then
 		"$stage/hx-webxd" check --data-dir "$DATA"
 		rm -rf "$ROOT/versions/$ver"
